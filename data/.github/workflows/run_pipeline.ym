@@ -1,0 +1,57 @@
+name: Automated Strategy Discovery & Backtest
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+
+  workflow_dispatch:
+    inputs:
+      search_topic:
+        description: "Trading strategy topic to search for"
+        required: false
+        default: "RSI mean reversion swing trading strategy rules"
+      strategies_per_run:
+        description: "Number of strategies to discover and test (1-5)"
+        required: false
+        default: "3"
+
+permissions:
+  contents: write
+
+jobs:
+  run-backtest-pipeline:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run discovery and backtesting pipeline
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SEARCH_TOPIC: ${{ github.event.inputs.search_topic || 'RSI mean reversion swing trading strategy rules' }}
+          STRATEGIES_PER_RUN: ${{ github.event.inputs.strategies_per_run || '3' }}
+        run: python main.py
+
+      - name: Commit and push updated strategies.json
+        run: |
+          git config --local user.email "github-actions[bot]@github.com"
+          git config --local user.name "github-actions[bot]"
+          git add data/strategies.json
+          if git diff --staged --quiet; then
+            echo "No new strategy results to commit."
+          else
+            git commit -m "chore: update backtested strategies [skip ci]"
+            git push
+          fi
