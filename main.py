@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from backtester import fetch_ohlcv, run_strategy_backtest, save_strategy_result
 from coder import build_and_run_strategy
@@ -56,6 +57,7 @@ def run_pipeline(topic: str, strategies_per_run: int = 3) -> None:
 
 
 if __name__ == "__main__":
-    selected_topic = os.getenv("SEARCH_TOPIC") or SEARCH_TOPICS[0]
+    day_index = datetime.now(timezone.utc).timetuple().tm_yday % len(SEARCH_TOPICS)
+    selected_topic = os.getenv("SEARCH_TOPIC") or SEARCH_TOPICS[day_index]
     batch_size = int(os.getenv("STRATEGIES_PER_RUN", "3"))
     run_pipeline(topic=selected_topic, strategies_per_run=batch_size)
