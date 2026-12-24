@@ -46,6 +46,10 @@ jobs:
 
       - name: Commit and push updated strategies.json
         run: |
+         if [ ! -f data/strategies.json ]; then
+            echo "data/strategies.json not created yet. Nothing to commit."
+            exit 0
+          fi
           git config --local user.email "github-actions[bot]@github.com"
           git config --local user.name "github-actions[bot]"
           git add data/strategies.json
