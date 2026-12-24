@@ -1,4 +1,5 @@
 import re
+import sys
 import anthropic
 from backtesting import Strategy
 
@@ -11,7 +12,7 @@ def _strip_code_fences(text: str) -> str:
 
 def build_and_run_strategy(strategy_meta: dict, df, backtest_fn, max_retries: int = 2) -> dict | None:
     """
-    Uses Claude to generate a Backtesting.py Strategy subclass from extracted rules,
+    Uses Claude Sonnet to generate a Backtesting.py Strategy subclass from extracted rules,
     runs it via backtest_fn, and self-heals on syntax/runtime errors.
     """
     client = anthropic.Anthropic()
@@ -39,11 +40,18 @@ Strict Coding Rules:
     messages = [{"role": "user", "content": base_prompt}]
 
     for attempt in range(max_retries + 1):
-        response = client.messages.create(
-            model="claude-sonnet-4-6",
-            max_tokens=2048,
-            messages=messages,
-        )
+        try:
+            response = client.messages.create(
+                model="claude-sonnet-4-6",
+                max_tokens=2048,
+                messages=messages,
+            )
+        except anthropic.BadRequestError as e:
+            if "usage limits" in str(e).lower():
+                print("Workspace spend limit reached during code generation. Exiting cleanly.")
+                sys.exit(0)
+            raise
+
         raw_text = next(block.text for block in response.content if block.type == "text")
         code_str = _strip_code_fences(raw_text)
 
