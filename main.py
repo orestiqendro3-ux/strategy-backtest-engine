@@ -1,9 +1,58 @@
+import json
+from pathlib import Path
 from strategies import STRATEGIES
 from backtester import fetch_ohlcv, run_strategy_backtest, save_strategy_result
 
-
 OUTPUT_PATH = "data/strategies.json"
+REPORT_PATH = "RESULTS.md"
 
+def generate_markdown_report(json_path: str = OUTPUT_PATH, md_path: str = REPORT_PATH) -> None:
+    """Reads data/strategies.json and writes a human-readable RESULTS.md report."""
+    path = Path(json_path)
+    if not path.exists():
+        return
+
+    with open(path, "r", encoding="utf-8") as f:
+        payload = json.load(f)
+
+    strategies = payload.get("strategies", [])
+    last_updated = payload.get("last_updated", "N/A")
+
+    lines = [
+        "# Backtest Results",
+        f"**Last Updated:** `{last_updated}`\n",
+        "## Summary Table",
+        "| Strategy | Asset | TF | Status | Trades | Win Rate | Profit Factor | Net Return | OOS Return | Max DD | Sharpe | Avg R:R |",
+        "| :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+    ]
+
+    for s in strategies:
+        m = s["metrics"]
+        status_badge = "✅ VALIDATED" if s["status"] == "validated" else "❌ REJECTED"
+        lines.append(
+            f"| **{s['name']}** | `{s['asset']}` | {s['timeframe']} | {status_badge} | "
+            f"{m['total_trades']} | {m['win_rate_pct']}% | {m['profit_factor']} | "
+            f"{m['net_return_pct']}% | {m['out_of_sample_return_pct']}% | "
+            f"{m['max_drawdown_pct']}% | {m['sharpe_ratio']} | {m['avg_rr']} |"
+        )
+
+    lines.append("\n## Strategy Rules & Details")
+    for s in strategies:
+        rules = s.get("rules", {})
+        lines.extend([
+            f"### {s['name']} (`{s['asset']}` · {s['timeframe']})",
+            f"- **Status:** `{s['status'].upper()}`",
+            f"- **Indicators:** {', '.join(rules.get('indicators', []))}",
+            f"- **Entry:** {rules.get('entry', 'N/A')}",
+            f"- **Exit:** {rules.get('exit', 'N/A')}",
+            f"- **Stop Loss:** {rules.get('stop_loss', 'N/A')}",
+            f"- **Take Profit:** {rules.get('take_profit', 'N/A')}\n",
+        ])
+
+    with open(md_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+
+    print(f"[Saved] Formatted report -> {md_path}")
 
 def main():
     print(f"Starting backtest run for {len(STRATEGIES)} strategies...\n")
@@ -40,8 +89,8 @@ def main():
         except Exception as e:
             print(f"[Error] Failed testing {meta['name']}: {e}\n")
 
+    generate_markdown_report(OUTPUT_PATH, REPORT_PATH)
     print("All strategies processed.")
-
 
 if __name__ == "__main__":
     main()
