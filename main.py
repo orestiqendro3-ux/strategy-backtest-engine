@@ -1,64 +1,46 @@
-import json
-import os
-from datetime import datetime, timezone
 from strategies import STRATEGIES
-from backtester import run_backtest  # Uses your existing backtester function
+from backtester import fetch_ohlcv, run_strategy_backtest, save_strategy_result
 
 
 OUTPUT_PATH = "data/strategies.json"
 
-# Quality filters so only statistically meaningful strategies reach EdgeDesk
-MIN_TRADES = 100
-MIN_PROFIT_FACTOR = 1.2
-
 
 def main():
-    os.makedirs("data", exist_ok=True)
-    passing_strategies = []
+    print(f"Starting backtest run for {len(STRATEGIES)} strategies...\n")
 
-    print(f"Starting backtest run for {len(STRATEGIES)} strategies...")
+    for entry in STRATEGIES:
+        strategy_cls = entry["class"]
+        meta = entry["meta"]
+        period = entry.get("period", "2y")
 
-    for item in STRATEGIES:
-        name = item["name"]
-        print(f"Testing: {name} on {item['symbol']} ({item['timeframe']})...")
+        print(f"--- Testing: {meta['name']} ({meta['asset']} | {meta['timeframe']}) ---")
 
         try:
-            # Calls your existing backtester.py
-            metrics = run_backtest(
-                strategy_cls=item["class"],
-                symbol=item["symbol"],
-                interval=item["timeframe"],
-                period=item["period"],
+            df = fetch_ohlcv(
+                symbol=meta["asset"],
+                timeframe=meta["timeframe"],
+                period=period,
             )
 
-            if not metrics:
-                print(f" -> Skipped {name}: No data or metrics returned.")
-                continue
+            result = run_strategy_backtest(
+                strategy_cls=strategy_cls,
+                strategy_meta=meta,
+                df=df,
+            )
 
-            # Apply statistical quality gates
-            trades = metrics.get("total_trades", 0)
-            profit_factor = metrics.get("profit_factor", 0)
+            save_strategy_result(result, output_path=OUTPUT_PATH)
 
-            if trades >= MIN_TRADES and profit_factor >= MIN_PROFIT_FACTOR:
-                passing_strategies.append({
-                    "name": name,
-                    "symbol": item["symbol"],
-                    "timeframe": item["timeframe"],
-                    "metrics": metrics,
-                    "last_tested": datetime.now(timezone.utc).isoformat(),
-                })
-                print(f" -> PASSED ({trades} trades, PF: {profit_factor})")
-            else:
-                print(f" -> FILTERED OUT ({trades} trades, PF: {profit_factor})")
+            metrics = result["metrics"]
+            print(
+                f"    Trades: {metrics['total_trades']} | "
+                f"OOS Return: {metrics['out_of_sample_return_pct']}% | "
+                f"PF: {metrics['profit_factor']}\n"
+            )
 
         except Exception as e:
-            print(f" -> ERROR testing {name}: {e}")
+            print(f"[Error] Failed testing {meta['name']}: {e}\n")
 
-    # Save results to data/strategies.json for EdgeDesk
-    with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
-        json.dump({"strategies": passing_strategies}, f, indent=2)
-
-    print(f"Done. Saved {len(passing_strategies)} passing strategies to {OUTPUT_PATH}.")
+    print("All strategies processed.")
 
 
 if __name__ == "__main__":
