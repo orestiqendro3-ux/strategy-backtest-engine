@@ -1,19 +1,16 @@
-name: Automated Strategy Discovery & Backtest
+name: Automated Strategy Backtest
 
 on:
-  schedule:
-    - cron: "0 2 * * *"
+  push:
+    paths:
+      - "strategies.py"
+      - "backtester.py"
+      - "main.py"
 
-  workflow_dispatch:
-    inputs:
-      search_topic:
-        description: "Trading strategy topic to search for"
-        required: false
-        default: "RSI mean reversion swing trading strategy rules"
-      strategies_per_run:
-        description: "Number of strategies to discover and test (1-5)"
-        required: false
-        default: "3"
+  schedule:
+    - cron: "0 2 * * 0" # Runs automatically every Sunday at 02:00 UTC
+
+  workflow_dispatch: # Allows you to click "Run workflow" manually anytime
 
 permissions:
   contents: write
@@ -37,16 +34,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run discovery and backtesting pipeline
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          SEARCH_TOPIC: ${{ github.event.inputs.search_topic || 'RSI mean reversion swing trading strategy rules' }}
-          STRATEGIES_PER_RUN: ${{ github.event.inputs.strategies_per_run || '3' }}
+      - name: Run backtesting pipeline
         run: python main.py
 
       - name: Commit and push updated strategies.json
         run: |
-         if [ ! -f data/strategies.json ]; then
+          if [ ! -f data/strategies.json ]; then
             echo "data/strategies.json not created yet. Nothing to commit."
             exit 0
           fi
