@@ -8,9 +8,9 @@ on:
       - "main.py"
 
   schedule:
-    - cron: "0 2 * * 0" # Runs automatically every Sunday at 02:00 UTC
+    - cron: "0 2 * * 0"
 
-  workflow_dispatch: # Allows you to click "Run workflow" manually anytime
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -37,18 +37,14 @@ jobs:
       - name: Run backtesting pipeline
         run: python main.py
 
-      - name: Commit and push updated strategies.json
+      - name: Commit and push updated results
         run: |
-          if [ ! -f data/strategies.json ]; then
-            echo "data/strategies.json not created yet. Nothing to commit."
-            exit 0
-          fi
           git config --local user.email "github-actions[bot]@github.com"
           git config --local user.name "github-actions[bot]"
-          git add data/strategies.json
+          git add data/strategies.json RESULTS.md
           if git diff --staged --quiet; then
             echo "No new strategy results to commit."
           else
-            git commit -m "chore: update backtested strategies [skip ci]"
+            git commit -m "chore: update backtest results [skip ci]"
             git push
           fi
