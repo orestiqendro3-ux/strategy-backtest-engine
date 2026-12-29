@@ -1,12 +1,12 @@
 # Backtest Results
-**Last Updated:** `2026-12-29T16:29:06Z`
+**Last Updated:** `2026-12-29T16:53:16Z`
 
 ## Summary Table
 | Strategy | Asset | TF | Status | Trades | Win Rate | Profit Factor | Net Return | OOS Return | Max DD | Sharpe | Avg R:R |
 | :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **RSI Mean Reversion + 200 EMA** | `EURUSD=X` | 1h | ❌ REJECTED | 48 | 18.75% | 0.78 | -60.89% | -44.83% | 70.2% | -0.42 | 3.03 |
-| **EMA 20/50 Trend Crossover** | `BTC-USD` | 1h | ❌ REJECTED | 6 | 16.67% | 0.2 | -100.0% | -93.08% | 100.0% | 0.0 | 0.71 |
-| **NY Session Liquidity Sweep + MSS + FVG (1H/5m)** | `EURUSD=X` | 5m | ❌ REJECTED | 14 | 35.71% | 0.54 | -4.61% | 2.45% | 7.66% | -0.31 | 1.07 |
+| **EMA 20/50 Trend Crossover** | `BTC-USD` | 1h | ❌ REJECTED | 6 | 16.67% | 0.2 | -100.0% | -93.06% | 100.0% | 0.0 | 0.71 |
+| **NY Session Liquidity Sweep + MSS + FVG (1H/5m)** | `EURUSD=X` | 5m | ❌ REJECTED | 15 | 33.33% | 0.34 | -16.03% | -9.81% | 20.69% | -0.49 | 0.58 |
 
 ## Strategy Rules & Details
 ### RSI Mean Reversion + 200 EMA (`EURUSD=X` · 1h)

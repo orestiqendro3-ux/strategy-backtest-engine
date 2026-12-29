@@ -1,5 +1,5 @@
 {
-  "last_updated": "2026-12-29T16:29:06Z",
+  "last_updated": "2026-12-29T16:53:16Z",
   "strategies": [
     {
       "id": "rsi-mean-reversion-ema200-1h",
@@ -662,7 +662,7 @@
         "sharpe_ratio": 0.0,
         "avg_rr": 0.71,
         "in_sample_return_pct": -100.0,
-        "out_of_sample_return_pct": -93.08
+        "out_of_sample_return_pct": -93.06
       },
       "equity_curve": [
         {
@@ -1290,15 +1290,15 @@
         "take_profit": "2R (twice stop distance)"
       },
       "metrics": {
-        "total_trades": 14,
-        "win_rate_pct": 35.71,
-        "profit_factor": 0.54,
-        "net_return_pct": -4.61,
-        "max_drawdown_pct": 7.66,
-        "sharpe_ratio": -0.31,
-        "avg_rr": 1.07,
+        "total_trades": 15,
+        "win_rate_pct": 33.33,
+        "profit_factor": 0.34,
+        "net_return_pct": -16.03,
+        "max_drawdown_pct": 20.69,
+        "sharpe_ratio": -0.49,
+        "avg_rr": 0.58,
         "in_sample_return_pct": -6.9,
-        "out_of_sample_return_pct": 2.45
+        "out_of_sample_return_pct": -9.81
       },
       "equity_curve": [
         {
@@ -1867,43 +1867,43 @@
         },
         {
           "date": "2025-08-25",
-          "balance": 9310.41
+          "balance": 8196.3
         },
         {
           "date": "2025-09-08",
-          "balance": 9310.41
+          "balance": 8196.3
         },
         {
           "date": "2025-09-22",
-          "balance": 9310.41
+          "balance": 8196.3
         },
         {
           "date": "2025-10-07",
-          "balance": 9310.41
+          "balance": 8196.3
         },
         {
           "date": "2025-10-21",
-          "balance": 9538.58
+          "balance": 8397.17
         },
         {
           "date": "2025-11-04",
-          "balance": 9538.58
+          "balance": 8397.17
         },
         {
           "date": "2025-11-18",
-          "balance": 9538.58
+          "balance": 8397.17
         },
         {
           "date": "2025-12-02",
-          "balance": 9538.58
+          "balance": 8397.17
         },
         {
           "date": "2025-12-16",
-          "balance": 9538.58
+          "balance": 8397.17
         },
         {
           "date": "2025-12-31",
-          "balance": 9538.58
+          "balance": 8397.17
         }
       ]
     }
