@@ -1,3 +1,4 @@
+import glob
 import json
 import math
 from datetime import datetime, timezone
@@ -10,7 +11,75 @@ from backtesting.lib import crossover
 
 
 def fetch_ohlcv(symbol: str, timeframe: str = "1h", period: str = "2y") -> pd.DataFrame:
-    """Fetches clean OHLCV data from yfinance formatted for Backtesting.py."""
+    """
+    Loads local HistData Generic ASCII files (CSV or ZIP) if available for the symbol,
+    resamples to the requested timeframe, and falls back to yfinance if no local files match.
+    """
+    # Normalize ticker like "EURUSD=X" or "EUR/USD" -> "EURUSD"
+    clean_symbol = symbol.replace("=X", "").replace("/", "").replace("-", "").upper()
+
+    # Search both data/ folder and repository root for matching .csv or .zip files
+    patterns = [
+        f"data/DAT_ASCII_{clean_symbol}_*.csv",
+        f"data/DAT_ASCII_{clean_symbol}_*.zip",
+        f"DAT_ASCII_{clean_symbol}_*.csv",
+        f"DAT_ASCII_{clean_symbol}_*.zip",
+    ]
+    files = sorted({f for pattern in patterns for f in glob.glob(pattern)})
+
+    if files:
+        print(f"[Data] Loading {len(files)} local HistData file(s) for {clean_symbol}...")
+        dfs = [
+            pd.read_csv(
+                f,
+                sep=";",
+                names=["Datetime", "Open", "High", "Low", "Close", "Volume"],
+            )
+            for f in files
+        ]
+        df = pd.concat(dfs, ignore_index=True)
+        df["Datetime"] = pd.to_datetime(df["Datetime"], format="%Y%m%d %H%M%S")
+        df.set_index("Datetime", inplace=True)
+        df.sort_index(inplace=True)
+
+        # Remove duplicate timestamps across overlapping files
+        df = df[~df.index.duplicated(keep="first")]
+
+        # Replace 0 volume with 1 so Backtesting.py never divides by zero
+        df["Volume"] = df["Volume"].replace(0, 1)
+
+        # Normalize timeframe strings (e.g. "15m" -> "15min", "1h" -> "1h", "4h" -> "4h", "1d" -> "1D")
+        tf_map = {
+            "1m": "1min",
+            "5m": "5min",
+            "15m": "15min",
+            "30m": "30min",
+            "1h": "1h",
+            "4h": "4h",
+            "1d": "1D",
+        }
+        pandas_tf = tf_map.get(timeframe.lower(), timeframe)
+
+        if pandas_tf != "1min":
+            df = (
+                df.resample(pandas_tf)
+                .agg(
+                    {
+                        "Open": "first",
+                        "High": "max",
+                        "Low": "min",
+                        "Close": "last",
+                        "Volume": "sum",
+                    }
+                )
+                .dropna()
+            )
+            df["Volume"] = df["Volume"].replace(0, 1)
+
+        return df[["Open", "High", "Low", "Close", "Volume"]]
+
+    # Fallback to yfinance if no local HistData files exist for this symbol
+    print(f"[Data] No local HistData found for {clean_symbol}, falling back to yfinance...")
     df = yf.download(tickers=symbol, interval=timeframe, period=period, progress=False, auto_adjust=True)
     if df.empty:
         raise ValueError(f"No data returned for {symbol} on {timeframe} timeframe.")
