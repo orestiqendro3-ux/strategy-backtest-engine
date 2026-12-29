@@ -8,23 +8,32 @@ import pandas as pd
 import yfinance as yf
 from backtesting import Backtest, Strategy
 
+
 def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "60d") -> pd.DataFrame:
     """
-    Loads local HistData Generic ASCII files (CSV or ZIP), converts EST (UTC-5)
-    to America/New_York time, resamples to the requested timeframe, and falls back
-    to yfinance if no local files match.
+    Loads local HistData Generic ASCII files (CSV or ZIP) regardless of exact filename
+    prefix, converts EST (UTC-5) to America/New_York time, resamples to the requested
+    timeframe, and falls back to yfinance only if no local files match.
     """
     clean_symbol = symbol.replace("=X", "").replace("/", "").replace("-", "").upper()
-    patterns = [
-        f"data/DAT_ASCII_{clean_symbol}_*.csv",
-        f"data/DAT_ASCII_{clean_symbol}_*.zip",
-        f"DAT_ASCII_{clean_symbol}_*.csv",
-        f"DAT_ASCII_{clean_symbol}_*.zip",
-    ]
-    files = sorted({f for pattern in patterns for f in glob.glob(pattern)})
+
+    # Match ANY .csv or .zip file in data/ or root containing the symbol name (e.g., EURUSD)
+    all_candidates = (
+        glob.glob("data/**/*.csv", recursive=True)
+        + glob.glob("data/**/*.zip", recursive=True)
+        + glob.glob("*.csv")
+        + glob.glob("*.zip")
+    )
+    files = sorted(
+        {
+            f
+            for f in all_candidates
+            if clean_symbol in Path(f).name.upper() and "NEWS" not in Path(f).name.upper()
+        }
+    )
 
     if files:
-        print(f"[Data] Loading {len(files)} local HistData file(s) for {clean_symbol}...")
+        print(f"[Data] Matched {len(files)} local file(s) for {clean_symbol}: {files}")
         dfs = [
             pd.read_csv(
                 f,
@@ -41,7 +50,6 @@ def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "60d") -> pd.D
 
         # HistData ASCII is fixed UTC-5 (Etc/GMT+5); convert to America/New_York (handles DST)
         df.index = df.index.tz_localize("Etc/GMT+5").tz_convert("America/New_York").tz_localize(None)
-
         df["Volume"] = df["Volume"].replace(0, 1)
 
         tf_map = {
@@ -71,9 +79,10 @@ def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "60d") -> pd.D
             )
             df["Volume"] = df["Volume"].replace(0, 1)
 
+        print(f"[Data] Loaded {len(df):,} bars ({df.index.min()} -> {df.index.max()}) on {timeframe}")
         return df[["Open", "High", "Low", "Close", "Volume"]]
 
-    print(f"[Data] No local HistData found for {clean_symbol}, falling back to yfinance...")
+    print(f"[Data] WARNING: No local files matched '{clean_symbol}'. Falling back to yfinance (60d limit on 5m)...")
     df = yf.download(tickers=symbol, interval=timeframe, period=period, progress=False, auto_adjust=True)
     if df.empty:
         raise ValueError(f"No data returned for {symbol} on {timeframe} timeframe.")
@@ -81,13 +90,11 @@ def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "60d") -> pd.D
         df.columns = df.columns.get_level_values(0)
     df = df[["Open", "High", "Low", "Close", "Volume"]].dropna()
     df["Volume"] = df["Volume"].replace(0, 1)
+    print(f"[Data] yfinance loaded {len(df):,} bars ({df.index.min()} -> {df.index.max()})")
     return df
 
+
 def load_news_timestamps(symbol: str, csv_path: str = "data/high_impact_news.csv") -> tuple[str, ...]:
-    """
-    Reads data/high_impact_news.csv and returns NY timestamps matching either
-    currency in the traded pair (e.g., 'EURUSD=X' -> 'EUR' and 'USD').
-    """
     path = Path(csv_path)
     if not path.exists():
         print(f"[News] {csv_path} not found; running without news blackout filter.")
@@ -103,12 +110,8 @@ def load_news_timestamps(symbol: str, csv_path: str = "data/high_impact_news.csv
     print(f"[News] Loaded {len(filtered)} high-impact news events for {sorted(currencies)}.")
     return tuple(filtered["datetime_ny"].astype(str).tolist())
 
+
 def compute_1h_bias_series(df_5m: pd.DataFrame) -> pd.Series:
-    """
-    Resamples 5m data to 1H, tracks confirmed 5-bar fractal swing highs/lows,
-    and returns +1 (bullish bias), -1 (bearish bias), or 0 aligned to 5m bars
-    without lookahead bias.
-    """
     df_1h = (
         df_5m.resample("1h")
         .agg({"Open": "first", "High": "max", "Low": "min", "Close": "last"})
@@ -158,17 +161,14 @@ def compute_1h_bias_series(df_5m: pd.DataFrame) -> pd.Series:
     s_1h = pd.Series(bias_1h, index=df_1h.index).shift(1).fillna(0)
     return s_1h.reindex(df_5m.index, method="ffill").fillna(0).astype(int)
 
+
 class SessionSweepFvgStrategy(Strategy):
-    """
-    NY Session Liquidity Sweep + MSS + FVG Limit Strategy (Long & Short symmetric).
-    Requires 5m OHLCV data indexed in America/New_York time.
-    """
-    risk_pct = 0.01          # 1% account risk per trade
-    rr_ratio = 2.0           # 2R target
-    spread_buffer = 0.00015  # 1.5 pips buffer (use 0.015 for JPY pairs, 0.25 for XAUUSD)
-    mss_window_bars = 6      # Structure shift must occur within 6 candles of sweep
-    leverage = 30.0          # Must match 1 / margin passed to Backtest()
-    news_timestamps = ()     # Populated via load_news_timestamps()
+    risk_pct = 0.01
+    rr_ratio = 2.0
+    spread_buffer = 0.00015
+    mss_window_bars = 6
+    leverage = 30.0
+    news_timestamps = ()
 
     def init(self):
         df = self.data.df
@@ -199,6 +199,12 @@ class SessionSweepFvgStrategy(Strategy):
         self.traded_today = False
         self.active_setup = None
 
+        # Diagnostic funnel counters
+        self.stat_days = 0
+        self.stat_sweeps = 0
+        self.stat_mss = 0
+        self.stat_orders_placed = 0
+
     def _is_news_blackout(self, ts: pd.Timestamp) -> bool:
         if len(self.news_times) == 0:
             return False
@@ -214,10 +220,8 @@ class SessionSweepFvgStrategy(Strategy):
             return 0
         risk_dollars = self.equity * self.risk_pct
         risk_units = risk_dollars / stop_dist
-
         max_notional = self.equity * self.leverage * 0.70
         max_units = max_notional / entry_price
-
         return int(min(risk_units, max_units))
 
     def _update_5m_swings(self):
@@ -235,12 +239,12 @@ class SessionSweepFvgStrategy(Strategy):
         t = ts.time()
         ny_date = ts.date()
 
-        # 1. Rollover daily levels at midnight NY time (keep Asia range from 20:00-00:00 intact)
         if self.current_ny_date != ny_date:
             if self.current_ny_date is not None:
                 self.prev_day_low = self.running_day_low
                 self.prev_day_high = self.running_day_high
             self.current_ny_date = ny_date
+            self.stat_days += 1
             self.running_day_low = self.data.Low[-1]
             self.running_day_high = self.data.High[-1]
 
@@ -260,7 +264,6 @@ class SessionSweepFvgStrategy(Strategy):
 
         self._update_5m_swings()
 
-        # 2. Build Asian (20:00-00:00) and London (02:00-05:00) session ranges
         if t >= time(20, 0):
             if t == time(20, 0):
                 self.asia_low = self.data.Low[-1]
@@ -275,7 +278,6 @@ class SessionSweepFvgStrategy(Strategy):
             self.london_low = np.nanmin([self.london_low, self.data.Low[-1]])
             self.london_high = np.nanmax([self.london_high, self.data.High[-1]])
 
-        # 3. End-of-day close at 16:00 NY time
         if t >= time(16, 0):
             self._cancel_all_orders()
             if self.position:
@@ -283,7 +285,6 @@ class SessionSweepFvgStrategy(Strategy):
             self.active_setup = None
             return
 
-        # 4. Cancel unfilled limit orders at 11:00 NY time or if price hits target before fill
         if t >= time(11, 0):
             if self.orders:
                 self._cancel_all_orders()
@@ -299,7 +300,6 @@ class SessionSweepFvgStrategy(Strategy):
                     self._cancel_all_orders()
                     self.active_setup = None
 
-        # 5. News blackout check (+/- 15 mins)
         if self._is_news_blackout(ts):
             if self.orders:
                 self._cancel_all_orders()
@@ -330,7 +330,6 @@ class SessionSweepFvgStrategy(Strategy):
                 self.london_high_taken = True
             return
 
-        # 6. Trading Window: 08:30 - 11:00 NY time
         if not (time(8, 30) <= t < time(11, 0)):
             return
 
@@ -338,7 +337,7 @@ class SessionSweepFvgStrategy(Strategy):
         if bias == 0:
             return
 
-        # --- BULLISH SETUP (1H Bias == +1) ---
+        # --- BULLISH SETUP ---
         if bias == 1:
             swept_level = False
             if not self.pdl_taken and not np.isnan(self.prev_day_low) and low_now < self.prev_day_low:
@@ -352,6 +351,7 @@ class SessionSweepFvgStrategy(Strategy):
                 swept_level = True
 
             if swept_level and not np.isnan(self.last_5m_swing_high):
+                self.stat_sweeps += 1
                 self.active_setup = {
                     "dir": "long",
                     "sweep_bar": len(self.data) - 1,
@@ -370,8 +370,9 @@ class SessionSweepFvgStrategy(Strategy):
                     self.active_setup = None
                     return
 
-                if self.data.Close[-1] > self.active_setup["mss_level"]:
+                if not self.active_setup["mss_confirmed"] and self.data.Close[-1] > self.active_setup["mss_level"]:
                     self.active_setup["mss_confirmed"] = True
+                    self.stat_mss += 1
 
                 if self.active_setup["mss_confirmed"]:
                     start_bar = self.active_setup["sweep_bar"]
@@ -395,9 +396,14 @@ class SessionSweepFvgStrategy(Strategy):
                             if units >= 1:
                                 self.active_setup["tp"] = tp
                                 self.active_setup["order_placed"] = True
-                                self.buy(size=units, limit=entry, sl=sl, tp=tp)
+                                self.stat_orders_placed += 1
+                                # If price already pulled back to or below entry on MSS bar, fill immediately; otherwise use limit
+                                if self.data.Close[-1] <= entry:
+                                    self.buy(size=units, sl=sl, tp=tp)
+                                else:
+                                    self.buy(size=units, limit=entry, sl=sl, tp=tp)
 
-        # --- BEARISH SETUP (1H Bias == -1, symmetric rules) ---
+        # --- BEARISH SETUP ---
         elif bias == -1:
             swept_level = False
             if not self.pdh_taken and not np.isnan(self.prev_day_high) and high_now > self.prev_day_high:
@@ -411,6 +417,7 @@ class SessionSweepFvgStrategy(Strategy):
                 swept_level = True
 
             if swept_level and not np.isnan(self.last_5m_swing_low):
+                self.stat_sweeps += 1
                 self.active_setup = {
                     "dir": "short",
                     "sweep_bar": len(self.data) - 1,
@@ -429,8 +436,9 @@ class SessionSweepFvgStrategy(Strategy):
                     self.active_setup = None
                     return
 
-                if self.data.Close[-1] < self.active_setup["mss_level"]:
+                if not self.active_setup["mss_confirmed"] and self.data.Close[-1] < self.active_setup["mss_level"]:
                     self.active_setup["mss_confirmed"] = True
+                    self.stat_mss += 1
 
                 if self.active_setup["mss_confirmed"]:
                     start_bar = self.active_setup["sweep_bar"]
@@ -454,7 +462,12 @@ class SessionSweepFvgStrategy(Strategy):
                             if units >= 1:
                                 self.active_setup["tp"] = tp
                                 self.active_setup["order_placed"] = True
-                                self.sell(size=units, limit=entry, sl=sl, tp=tp)
+                                self.stat_orders_placed += 1
+                                if self.data.Close[-1] >= entry:
+                                    self.sell(size=units, sl=sl, tp=tp)
+                                else:
+                                    self.sell(size=units, limit=entry, sl=sl, tp=tp)
+
 
 def run_strategy_backtest(
     strategy_cls: type[Strategy],
@@ -465,10 +478,6 @@ def run_strategy_backtest(
     margin: float = 1 / 30,
     min_trades: int = 100,
 ) -> dict:
-    """
-    Splits data 70/30 (In-Sample / Out-of-Sample), runs Backtesting.py with 30:1
-    leverage margin, validates against overfitting guardrails, and returns EdgeDesk JSON schema.
-    """
     split_idx = int(len(df) * 0.70)
     is_df = df.iloc[:split_idx]
     oos_df = df.iloc[split_idx:]
@@ -481,6 +490,16 @@ def run_strategy_backtest(
 
     bt_full = Backtest(df, strategy_cls, cash=initial_cash, commission=commission, margin=margin, exclusive_orders=True)
     stats_full = bt_full.run()
+
+    strat_inst = stats_full["_strategy"]
+    if hasattr(strat_inst, "stat_days"):
+        print(
+            f"[Funnel] Days: {strat_inst.stat_days} | "
+            f"Sweeps: {strat_inst.stat_sweeps} | "
+            f"MSS: {strat_inst.stat_mss} | "
+            f"Orders Placed: {strat_inst.stat_orders_placed} | "
+            f"Filled Trades: {int(stats_full['# Trades'])}"
+        )
 
     def clean_num(val, default=0.0):
         if val is None or (isinstance(val, float) and (math.isnan(val) or math.isinf(val))):
@@ -537,8 +556,8 @@ def run_strategy_backtest(
         "equity_curve": equity_curve,
     }
 
+
 def save_strategy_result(result: dict, output_path: str = "data/strategies.json") -> None:
-    """Upserts a strategy result into data/strategies.json matching EdgeDesk's contract."""
     path = Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -564,6 +583,7 @@ def save_strategy_result(result: dict, output_path: str = "data/strategies.json"
 
     print(f"[Saved] {result['name']} ({result['status'].upper()}) -> {output_path}")
 
+
 if __name__ == "__main__":
     sample_meta = {
         "id": "ny-session-sweep-fvg-5m",
@@ -580,11 +600,9 @@ if __name__ == "__main__":
         },
     }
 
-    print("Fetching 5m historical data in NY timezone...")
     df_5m = fetch_ohlcv(symbol=sample_meta["asset"], timeframe="5m")
     SessionSweepFvgStrategy.news_timestamps = load_news_timestamps(sample_meta["asset"])
 
-    print("Running deterministic backtest (70% IS / 30% OOS)...")
     backtest_output = run_strategy_backtest(
         SessionSweepFvgStrategy,
         sample_meta,
