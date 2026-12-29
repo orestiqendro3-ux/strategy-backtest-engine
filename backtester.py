@@ -85,6 +85,27 @@ def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "60d") -> pd.D
     return df
 
 
+def load_news_timestamps(symbol: str, csv_path: str = "data/high_impact_news.csv") -> tuple[str, ...]:
+    """
+    Reads data/high_impact_news.csv and returns NY timestamps matching either
+    currency in the traded pair (e.g., 'EURUSD=X' -> 'EUR' and 'USD').
+    """
+    path = Path(csv_path)
+    if not path.exists():
+        print(f"[News] {csv_path} not found; running without news blackout filter.")
+        return ()
+
+    clean_symbol = symbol.replace("=X", "").replace("/", "").replace("-", "").upper()
+    currencies = {clean_symbol[:3], clean_symbol[3:6]}
+
+    news_df = pd.read_csv(path)
+    news_df["currency"] = news_df["currency"].str.strip().str.upper()
+    filtered = news_df[news_df["currency"].isin(currencies)]
+
+    print(f"[News] Loaded {len(filtered)} high-impact news events for {sorted(currencies)}.")
+    return tuple(filtered["datetime_ny"].astype(str).tolist())
+
+
 def compute_1h_bias_series(df_5m: pd.DataFrame) -> pd.Series:
     """
     Resamples 5m data to 1H, tracks confirmed 5-bar fractal swing highs/lows,
@@ -132,7 +153,7 @@ def compute_1h_bias_series(df_5m: pd.DataFrame) -> pd.Series:
 
         if broke_high and not broke_low:
             current_bias = 1
-            last_swing_high = np.nan  # Require a new swing high for subsequent breaks
+            last_swing_high = np.nan
         elif broke_low and not broke_high:
             current_bias = -1
             last_swing_low = np.nan
@@ -151,9 +172,10 @@ class SessionSweepFvgStrategy(Strategy):
     """
     risk_pct = 0.01          # 1% account risk per trade
     rr_ratio = 2.0           # 2R target
-    spread_buffer = 0.00015  # 1.5 pips buffer for spread (adjust for JPY/Gold)
+    spread_buffer = 0.00015  # 1.5 pips buffer (use 0.015 for JPY pairs, 0.25 for XAUUSD)
     mss_window_bars = 6      # Structure shift must occur within 6 candles of sweep
-    news_timestamps = ()     # Optional tuple of NY datetime strings e.g. ("2024-05-03 08:30:00",)
+    leverage = 30.0          # Must match 1 / margin passed to Backtest()
+    news_timestamps = ()     # Populated via load_news_timestamps()
 
     def init(self):
         df = self.data.df
@@ -186,7 +208,7 @@ class SessionSweepFvgStrategy(Strategy):
 
         # Daily trade & setup state
         self.traded_today = False
-        self.active_setup = None  # Holds sweep, MSS, and FVG state
+        self.active_setup = None
 
     def _is_news_blackout(self, ts: pd.Timestamp) -> bool:
         if len(self.news_times) == 0:
@@ -198,10 +220,20 @@ class SessionSweepFvgStrategy(Strategy):
         for order in list(self.orders):
             order.cancel()
 
+    def _calculate_position_units(self, entry_price: float, stop_dist: float) -> int:
+        if stop_dist <= 0 or entry_price <= 0:
+            return 0
+        risk_dollars = self.equity * self.risk_pct
+        risk_units = risk_dollars / stop_dist
+
+        max_notional = self.equity * self.leverage * 0.90
+        max_units = max_notional / entry_price
+
+        return int(min(risk_units, max_units))
+
     def _update_5m_swings(self):
         if len(self.data) < 5:
             return
-        # Pivot is at index -3 (2 closed candles to its right: -2 and -1)
         h = self.data.High
         l = self.data.Low
         if h[-3] > h[-4] and h[-3] > h[-5] and h[-3] > h[-2] and h[-3] > h[-1]:
@@ -245,9 +277,7 @@ class SessionSweepFvgStrategy(Strategy):
         self._update_5m_swings()
 
         # 2. Build Asian (20:00-00:00) and London (02:00-05:00) session ranges
-        # Note: Asian session starts at 20:00 on the prior evening for the upcoming NY session
         if t >= time(20, 0):
-            # Reset for next day's NY session when 20:00 begins
             if t == time(20, 0):
                 self.asia_low = self.data.Low[-1]
                 self.asia_high = self.data.High[-1]
@@ -327,7 +357,6 @@ class SessionSweepFvgStrategy(Strategy):
 
         # --- BULLISH SETUP (1H Bias == +1) ---
         if bias == 1:
-            # Step A: Check for sweep of an untaken low
             swept_level = False
             if not self.pdl_taken and not np.isnan(self.prev_day_low) and low_now < self.prev_day_low:
                 self.pdl_taken = True
@@ -348,11 +377,9 @@ class SessionSweepFvgStrategy(Strategy):
                     "mss_confirmed": False,
                 }
             elif self.active_setup and self.active_setup["dir"] == "long":
-                # Update sweep low if price wicks slightly lower before MSS
                 if not self.active_setup["mss_confirmed"]:
                     self.active_setup["sweep_extreme"] = min(self.active_setup["sweep_extreme"], low_now)
 
-            # Step B & C: Check MSS within 6 candles and lowest Bullish FVG
             if self.active_setup and self.active_setup["dir"] == "long":
                 bars_since_sweep = (len(self.data) - 1) - self.active_setup["sweep_bar"]
                 if bars_since_sweep > self.mss_window_bars and not self.active_setup["mss_confirmed"]:
@@ -363,7 +390,6 @@ class SessionSweepFvgStrategy(Strategy):
                     self.active_setup["mss_confirmed"] = True
 
                 if self.active_setup["mss_confirmed"]:
-                    # Scan rally bars from sweep_bar to current bar for lowest bullish FVG (C1.High < C3.Low)
                     start_bar = self.active_setup["sweep_bar"]
                     end_bar = len(self.data) - 1
                     lowest_fvg_top = np.nan
@@ -381,10 +407,10 @@ class SessionSweepFvgStrategy(Strategy):
                         stop_dist = entry - sl
                         if stop_dist > 0:
                             tp = entry + (self.rr_ratio * stop_dist)
-                            risk_dollars = self.equity * self.risk_pct
-                            units = max(1, int(risk_dollars / stop_dist))
-                            self.active_setup["tp"] = tp
-                            self.buy(size=units, limit=entry, sl=sl, tp=tp)
+                            units = self._calculate_position_units(entry, stop_dist)
+                            if units >= 1:
+                                self.active_setup["tp"] = tp
+                                self.buy(size=units, limit=entry, sl=sl, tp=tp)
 
         # --- BEARISH SETUP (1H Bias == -1, symmetric rules) ---
         elif bias == -1:
@@ -438,14 +464,121 @@ class SessionSweepFvgStrategy(Strategy):
                         stop_dist = sl - entry
                         if stop_dist > 0:
                             tp = entry - (self.rr_ratio * stop_dist)
-                            risk_dollars = self.equity * self.risk_pct
-                            units = max(1, int(risk_dollars / stop_dist))
-                            self.active_setup["tp"] = tp
-                            self.sell(size=units, limit=entry, sl=sl, tp=tp)
+                            units = self._calculate_position_units(entry, stop_dist)
+                            if units >= 1:
+                                self.active_setup["tp"] = tp
+                                self.sell(size=units, limit=entry, sl=sl, tp=tp)
 
 
-# Keep your existing run_strategy_backtest() and save_strategy_result() functions below this line,
-# and update the __main__ block to run SessionSweepFvgStrategy on 5m data:
+def run_strategy_backtest(
+    strategy_cls: type[Strategy],
+    strategy_meta: dict,
+    df: pd.DataFrame,
+    initial_cash: float = 10000.0,
+    commission: float = 0.0,
+    margin: float = 1 / 30,
+    min_trades: int = 100,
+) -> dict:
+    """
+    Splits data 70/30 (In-Sample / Out-of-Sample), runs Backtesting.py with 30:1
+    leverage margin, validates against overfitting guardrails, and returns EdgeDesk JSON schema.
+    """
+    split_idx = int(len(df) * 0.70)
+    is_df = df.iloc[:split_idx]
+    oos_df = df.iloc[split_idx:]
+
+    bt_is = Backtest(is_df, strategy_cls, cash=initial_cash, commission=commission, margin=margin, exclusive_orders=True)
+    stats_is = bt_is.run()
+
+    bt_oos = Backtest(oos_df, strategy_cls, cash=initial_cash, commission=commission, margin=margin, exclusive_orders=True)
+    stats_oos = bt_oos.run()
+
+    bt_full = Backtest(df, strategy_cls, cash=initial_cash, commission=commission, margin=margin, exclusive_orders=True)
+    stats_full = bt_full.run()
+
+    def clean_num(val, default=0.0):
+        if val is None or (isinstance(val, float) and (math.isnan(val) or math.isinf(val))):
+            return default
+        return round(float(val), 2)
+
+    total_trades = int(stats_full["# Trades"])
+    is_return = clean_num(stats_is["Return [%]"])
+    oos_return = clean_num(stats_oos["Return [%]"])
+    net_return = clean_num(stats_full["Return [%]"])
+    win_rate = clean_num(stats_full["Win Rate [%]"])
+    profit_factor = clean_num(stats_full["Profit Factor"])
+    max_drawdown = abs(clean_num(stats_full["Max. Drawdown [%]"]))
+    sharpe = clean_num(stats_full["Sharpe Ratio"])
+
+    trades_df = stats_full["_trades"]
+    avg_rr = 0.0
+    if not trades_df.empty:
+        wins = trades_df[trades_df["PnL"] > 0]["PnL"]
+        losses = trades_df[trades_df["PnL"] < 0]["PnL"]
+        if len(wins) > 0 and len(losses) > 0:
+            avg_rr = round(float(wins.mean() / abs(losses.mean())), 2)
+
+    is_valid = (total_trades >= min_trades) and (oos_return > 0)
+    status = "validated" if is_valid else "rejected"
+
+    eq_series = stats_full["_equity_curve"]["Equity"]
+    step = max(1, len(eq_series) // 150)
+    sampled_eq = eq_series.iloc[::step]
+    equity_curve = [
+        {"date": idx.strftime("%Y-%m-%d"), "balance": round(float(val), 2)}
+        for idx, val in sampled_eq.items()
+    ]
+
+    return {
+        "id": strategy_meta["id"],
+        "name": strategy_meta["name"],
+        "source_url": strategy_meta.get("source_url", ""),
+        "asset": strategy_meta["asset"],
+        "timeframe": strategy_meta["timeframe"],
+        "status": status,
+        "rules": strategy_meta["rules"],
+        "metrics": {
+            "total_trades": total_trades,
+            "win_rate_pct": win_rate,
+            "profit_factor": profit_factor,
+            "net_return_pct": net_return,
+            "max_drawdown_pct": max_drawdown,
+            "sharpe_ratio": sharpe,
+            "avg_rr": avg_rr,
+            "in_sample_return_pct": is_return,
+            "out_of_sample_return_pct": oos_return,
+        },
+        "equity_curve": equity_curve,
+    }
+
+
+def save_strategy_result(result: dict, output_path: str = "data/strategies.json") -> None:
+    """Upserts a strategy result into data/strategies.json matching EdgeDesk's contract."""
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    if path.exists():
+        with open(path, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+    else:
+        payload = {"last_updated": "", "strategies": []}
+
+    existing_idx = next(
+        (i for i, s in enumerate(payload["strategies"]) if s["id"] == result["id"]),
+        None,
+    )
+    if existing_idx is not None:
+        payload["strategies"][existing_idx] = result
+    else:
+        payload["strategies"].append(result)
+
+    payload["last_updated"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+
+    print(f"[Saved] {result['name']} ({result['status'].upper()}) -> {output_path}")
+
 
 if __name__ == "__main__":
     sample_meta = {
@@ -466,12 +599,15 @@ if __name__ == "__main__":
     print("Fetching 5m historical data in NY timezone...")
     df_5m = fetch_ohlcv(symbol=sample_meta["asset"], timeframe="5m")
 
+    # Attach currency-specific news blackout dates from data/high_impact_news.csv
+    SessionSweepFvgStrategy.news_timestamps = load_news_timestamps(sample_meta["asset"])
+
     print("Running deterministic backtest (70% IS / 30% OOS)...")
-    # Note: Set commission=0.0 if spread_buffer already models your broker's spread cost
     backtest_output = run_strategy_backtest(
         SessionSweepFvgStrategy,
         sample_meta,
         df_5m,
         commission=0.0,
+        margin=1 / 30,
     )
     save_strategy_result(backtest_output)
