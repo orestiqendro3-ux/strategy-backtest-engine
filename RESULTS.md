@@ -1,11 +1,12 @@
 # Backtest Results
-**Last Updated:** `2026-12-29T13:25:23Z`
+**Last Updated:** `2026-12-29T16:29:06Z`
 
 ## Summary Table
 | Strategy | Asset | TF | Status | Trades | Win Rate | Profit Factor | Net Return | OOS Return | Max DD | Sharpe | Avg R:R |
 | :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **RSI Mean Reversion + 200 EMA** | `EURUSD=X` | 1h | ❌ REJECTED | 48 | 18.75% | 0.46 | -6.49% | -3.3% | 7.11% | -0.75 | 1.99 |
-| **EMA 20/50 Trend Crossover** | `BTC-USD` | 1h | ❌ REJECTED | 0 | 0.0% | 0.0 | 0.0% | 0.0% | 0.0% | 0.0 | 0.0 |
+| **RSI Mean Reversion + 200 EMA** | `EURUSD=X` | 1h | ❌ REJECTED | 48 | 18.75% | 0.78 | -60.89% | -44.83% | 70.2% | -0.42 | 3.03 |
+| **EMA 20/50 Trend Crossover** | `BTC-USD` | 1h | ❌ REJECTED | 6 | 16.67% | 0.2 | -100.0% | -93.08% | 100.0% | 0.0 | 0.71 |
+| **NY Session Liquidity Sweep + MSS + FVG (1H/5m)** | `EURUSD=X` | 5m | ❌ REJECTED | 14 | 35.71% | 0.54 | -4.61% | 2.45% | 7.66% | -0.31 | 1.07 |
 
 ## Strategy Rules & Details
 ### RSI Mean Reversion + 200 EMA (`EURUSD=X` · 1h)
@@ -23,3 +24,11 @@
 - **Exit:** Reverse position on opposite EMA crossover.
 - **Stop Loss:** Opposite crossover signal
 - **Take Profit:** Trend ride until crossover reversal
+
+### NY Session Liquidity Sweep + MSS + FVG (1H/5m) (`EURUSD=X` · 5m)
+- **Status:** `REJECTED`
+- **Indicators:** 1H Fractal Swing Bias, Session Liquidity (PDL/Asia/London), 5m FVG
+- **Entry:** 1H bias aligned; sweep of untaken PDL/Asia/London level between 08:30-11:00 NY; 5m MSS within 6 bars; buy/sell limit at lowest/highest FVG.
+- **Exit:** 2R Take Profit, sweep extreme +/- spread Stop Loss, or forced close at 16:00 NY.
+- **Stop Loss:** Below/above sweep extreme + spread buffer
+- **Take Profit:** 2R (twice stop distance)
