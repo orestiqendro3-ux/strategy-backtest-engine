@@ -1,10 +1,16 @@
 import json
 from pathlib import Path
 from strategies import STRATEGIES
-from backtester import fetch_ohlcv, run_strategy_backtest, save_strategy_result
+from backtester import (
+    fetch_ohlcv,
+    load_news_timestamps,
+    run_strategy_backtest,
+    save_strategy_result,
+)
 
 OUTPUT_PATH = "data/strategies.json"
 REPORT_PATH = "RESULTS.md"
+
 
 def generate_markdown_report(json_path: str = OUTPUT_PATH, md_path: str = REPORT_PATH) -> None:
     """Reads data/strategies.json and writes a human-readable RESULTS.md report."""
@@ -54,6 +60,7 @@ def generate_markdown_report(json_path: str = OUTPUT_PATH, md_path: str = REPORT
 
     print(f"[Saved] Formatted report -> {md_path}")
 
+
 def main():
     print(f"Starting backtest run for {len(STRATEGIES)} strategies...\n")
 
@@ -70,6 +77,10 @@ def main():
                 timeframe=meta["timeframe"],
                 period=period,
             )
+
+            # Attach high-impact news dates if the strategy supports news filtering
+            if hasattr(strategy_cls, "news_timestamps"):
+                strategy_cls.news_timestamps = load_news_timestamps(meta["asset"])
 
             result = run_strategy_backtest(
                 strategy_cls=strategy_cls,
@@ -91,6 +102,7 @@ def main():
 
     generate_markdown_report(OUTPUT_PATH, REPORT_PATH)
     print("All strategies processed.")
+
 
 if __name__ == "__main__":
     main()
