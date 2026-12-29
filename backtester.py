@@ -8,16 +8,9 @@ import pandas as pd
 import yfinance as yf
 from backtesting import Backtest, Strategy
 
-
 def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "60d") -> pd.DataFrame:
-    """
-    Loads local HistData Generic ASCII files (CSV or ZIP) regardless of exact filename
-    prefix, converts EST (UTC-5) to America/New_York time, resamples to the requested
-    timeframe, and falls back to yfinance only if no local files match.
-    """
     clean_symbol = symbol.replace("=X", "").replace("/", "").replace("-", "").upper()
 
-    # Match ANY .csv or .zip file in data/ or root containing the symbol name (e.g., EURUSD)
     all_candidates = (
         glob.glob("data/**/*.csv", recursive=True)
         + glob.glob("data/**/*.zip", recursive=True)
@@ -33,7 +26,7 @@ def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "60d") -> pd.D
     )
 
     if files:
-        print(f"[Data] Matched {len(files)} local file(s) for {clean_symbol}: {files}")
+        print(f"[Data] Matched {len(files)} local file(s) for {clean_symbol}: {files}", flush=True)
         dfs = [
             pd.read_csv(
                 f,
@@ -79,10 +72,10 @@ def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "60d") -> pd.D
             )
             df["Volume"] = df["Volume"].replace(0, 1)
 
-        print(f"[Data] Loaded {len(df):,} bars ({df.index.min()} -> {df.index.max()}) on {timeframe}")
+        print(f"[Data] Loaded {len(df):,} bars ({df.index.min()} -> {df.index.max()}) on {timeframe}", flush=True)
         return df[["Open", "High", "Low", "Close", "Volume"]]
 
-    print(f"[Data] WARNING: No local files matched '{clean_symbol}'. Falling back to yfinance (60d limit on 5m)...")
+    print(f"[Data] WARNING: No local files matched '{clean_symbol}'. Falling back to yfinance...", flush=True)
     df = yf.download(tickers=symbol, interval=timeframe, period=period, progress=False, auto_adjust=True)
     if df.empty:
         raise ValueError(f"No data returned for {symbol} on {timeframe} timeframe.")
@@ -90,14 +83,13 @@ def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "60d") -> pd.D
         df.columns = df.columns.get_level_values(0)
     df = df[["Open", "High", "Low", "Close", "Volume"]].dropna()
     df["Volume"] = df["Volume"].replace(0, 1)
-    print(f"[Data] yfinance loaded {len(df):,} bars ({df.index.min()} -> {df.index.max()})")
+    print(f"[Data] yfinance loaded {len(df):,} bars ({df.index.min()} -> {df.index.max()})", flush=True)
     return df
-
 
 def load_news_timestamps(symbol: str, csv_path: str = "data/high_impact_news.csv") -> tuple[str, ...]:
     path = Path(csv_path)
     if not path.exists():
-        print(f"[News] {csv_path} not found; running without news blackout filter.")
+        print(f"[News] {csv_path} not found; running without news blackout filter.", flush=True)
         return ()
 
     clean_symbol = symbol.replace("=X", "").replace("/", "").replace("-", "").upper()
@@ -107,9 +99,8 @@ def load_news_timestamps(symbol: str, csv_path: str = "data/high_impact_news.csv
     news_df["currency"] = news_df["currency"].str.strip().str.upper()
     filtered = news_df[news_df["currency"].isin(currencies)]
 
-    print(f"[News] Loaded {len(filtered)} high-impact news events for {sorted(currencies)}.")
+    print(f"[News] Loaded {len(filtered)} high-impact news events for {sorted(currencies)}.", flush=True)
     return tuple(filtered["datetime_ny"].astype(str).tolist())
-
 
 def compute_1h_bias_series(df_5m: pd.DataFrame) -> pd.Series:
     df_1h = (
@@ -161,7 +152,6 @@ def compute_1h_bias_series(df_5m: pd.DataFrame) -> pd.Series:
     s_1h = pd.Series(bias_1h, index=df_1h.index).shift(1).fillna(0)
     return s_1h.reindex(df_5m.index, method="ffill").fillna(0).astype(int)
 
-
 class SessionSweepFvgStrategy(Strategy):
     risk_pct = 0.01
     rr_ratio = 2.0
@@ -203,6 +193,7 @@ class SessionSweepFvgStrategy(Strategy):
         self.stat_days = 0
         self.stat_sweeps = 0
         self.stat_mss = 0
+        self.stat_fvg = 0
         self.stat_orders_placed = 0
 
     def _is_news_blackout(self, ts: pd.Timestamp) -> bool:
@@ -361,8 +352,9 @@ class SessionSweepFvgStrategy(Strategy):
                     "order_placed": False,
                 }
             elif self.active_setup and self.active_setup["dir"] == "long":
-                if not self.active_setup["mss_confirmed"]:
-                    self.active_setup["sweep_extreme"] = min(self.active_setup["sweep_extreme"], low_now)
+                if not self.active_setup["mss_confirmed"] and low_now < self.active_setup["sweep_extreme"]:
+                    self.active_setup["sweep_extreme"] = low_now
+                    self.active_setup["sweep_bar"] = len(self.data) - 1
 
             if self.active_setup and self.active_setup["dir"] == "long" and not self.active_setup["order_placed"]:
                 bars_since_sweep = (len(self.data) - 1) - self.active_setup["sweep_bar"]
@@ -375,7 +367,7 @@ class SessionSweepFvgStrategy(Strategy):
                     self.stat_mss += 1
 
                 if self.active_setup["mss_confirmed"]:
-                    start_bar = self.active_setup["sweep_bar"]
+                    start_bar = max(0, self.active_setup["sweep_bar"] - 1)
                     end_bar = len(self.data) - 1
                     lowest_fvg_top = np.nan
 
@@ -387,6 +379,7 @@ class SessionSweepFvgStrategy(Strategy):
                                 lowest_fvg_top = c3_low
 
                     if not np.isnan(lowest_fvg_top):
+                        self.stat_fvg += 1
                         entry = lowest_fvg_top
                         sl = self.active_setup["sweep_extreme"] - self.spread_buffer
                         stop_dist = entry - sl
@@ -397,7 +390,6 @@ class SessionSweepFvgStrategy(Strategy):
                                 self.active_setup["tp"] = tp
                                 self.active_setup["order_placed"] = True
                                 self.stat_orders_placed += 1
-                                # If price already pulled back to or below entry on MSS bar, fill immediately; otherwise use limit
                                 if self.data.Close[-1] <= entry:
                                     self.buy(size=units, sl=sl, tp=tp)
                                 else:
@@ -427,8 +419,9 @@ class SessionSweepFvgStrategy(Strategy):
                     "order_placed": False,
                 }
             elif self.active_setup and self.active_setup["dir"] == "short":
-                if not self.active_setup["mss_confirmed"]:
-                    self.active_setup["sweep_extreme"] = max(self.active_setup["sweep_extreme"], high_now)
+                if not self.active_setup["mss_confirmed"] and high_now > self.active_setup["sweep_extreme"]:
+                    self.active_setup["sweep_extreme"] = high_now
+                    self.active_setup["sweep_bar"] = len(self.data) - 1
 
             if self.active_setup and self.active_setup["dir"] == "short" and not self.active_setup["order_placed"]:
                 bars_since_sweep = (len(self.data) - 1) - self.active_setup["sweep_bar"]
@@ -441,7 +434,7 @@ class SessionSweepFvgStrategy(Strategy):
                     self.stat_mss += 1
 
                 if self.active_setup["mss_confirmed"]:
-                    start_bar = self.active_setup["sweep_bar"]
+                    start_bar = max(0, self.active_setup["sweep_bar"] - 1)
                     end_bar = len(self.data) - 1
                     highest_fvg_bottom = np.nan
 
@@ -453,6 +446,7 @@ class SessionSweepFvgStrategy(Strategy):
                                 highest_fvg_bottom = c3_high
 
                     if not np.isnan(highest_fvg_bottom):
+                        self.stat_fvg += 1
                         entry = highest_fvg_bottom
                         sl = self.active_setup["sweep_extreme"] + self.spread_buffer
                         stop_dist = sl - entry
@@ -467,7 +461,6 @@ class SessionSweepFvgStrategy(Strategy):
                                     self.sell(size=units, sl=sl, tp=tp)
                                 else:
                                     self.sell(size=units, limit=entry, sl=sl, tp=tp)
-
 
 def run_strategy_backtest(
     strategy_cls: type[Strategy],
@@ -497,8 +490,10 @@ def run_strategy_backtest(
             f"[Funnel] Days: {strat_inst.stat_days} | "
             f"Sweeps: {strat_inst.stat_sweeps} | "
             f"MSS: {strat_inst.stat_mss} | "
+            f"FVG: {strat_inst.stat_fvg} | "
             f"Orders Placed: {strat_inst.stat_orders_placed} | "
-            f"Filled Trades: {int(stats_full['# Trades'])}"
+            f"Filled Trades: {int(stats_full['# Trades'])}",
+            flush=True,
         )
 
     def clean_num(val, default=0.0):
@@ -556,7 +551,6 @@ def run_strategy_backtest(
         "equity_curve": equity_curve,
     }
 
-
 def save_strategy_result(result: dict, output_path: str = "data/strategies.json") -> None:
     path = Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -581,33 +575,4 @@ def save_strategy_result(result: dict, output_path: str = "data/strategies.json"
     with open(path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
 
-    print(f"[Saved] {result['name']} ({result['status'].upper()}) -> {output_path}")
-
-
-if __name__ == "__main__":
-    sample_meta = {
-        "id": "ny-session-sweep-fvg-5m",
-        "name": "NY Session Liquidity Sweep + MSS + FVG (1H/5m)",
-        "source_url": "https://example.com",
-        "asset": "EURUSD=X",
-        "timeframe": "5m",
-        "rules": {
-            "indicators": ["1H Fractal Swing Bias", "Session Liquidity (PDL/Asia/London)", "5m FVG"],
-            "entry": "1H bias aligned; sweep of untaken PDL/Asia/London level between 08:30-11:00 NY; 5m MSS within 6 bars; buy/sell limit at lowest/highest FVG.",
-            "exit": "2R Take Profit, sweep extreme +/- spread Stop Loss, or forced close at 16:00 NY.",
-            "stop_loss": "Below/above sweep extreme + spread buffer",
-            "take_profit": "2R (twice stop distance)",
-        },
-    }
-
-    df_5m = fetch_ohlcv(symbol=sample_meta["asset"], timeframe="5m")
-    SessionSweepFvgStrategy.news_timestamps = load_news_timestamps(sample_meta["asset"])
-
-    backtest_output = run_strategy_backtest(
-        SessionSweepFvgStrategy,
-        sample_meta,
-        df_5m,
-        commission=0.0,
-        margin=1 / 30,
-    )
-    save_strategy_result(backtest_output)
+    print(f"[Saved] {result['name']} ({result['status'].upper()}) -> {output_path}", flush=True)
