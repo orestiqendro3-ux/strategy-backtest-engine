@@ -1,7 +1,20 @@
+import numpy as np
 import pandas as pd
 from backtesting import Strategy
 from backtesting.lib import crossover
-from backtester import compute_ema, compute_rsi
+from backtester import SessionSweepFvgStrategy
+
+
+def compute_rsi(close: pd.Series, period: int = 14) -> pd.Series:
+    delta = close.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / period, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / period, adjust=False).mean()
+    rs = gain / loss.replace(0, np.nan)
+    return 100 - (100 / (1 + rs))
+
+
+def compute_ema(close: pd.Series, period: int = 200) -> pd.Series:
+    return close.ewm(span=period, adjust=False).mean()
 
 
 class RsiMeanReversionEma(Strategy):
@@ -50,6 +63,24 @@ class EmaTrendCrossover(Strategy):
 
 # Add every strategy you want to test to this list:
 STRATEGIES = [
+    {
+        "class": SessionSweepFvgStrategy,
+        "period": "5y",
+        "meta": {
+            "id": "ny-session-sweep-fvg-5m",
+            "name": "NY Session Liquidity Sweep + MSS + FVG (1H/5m)",
+            "source_url": "https://investopedia.com",
+            "asset": "EURUSD=X",
+            "timeframe": "5m",
+            "rules": {
+                "indicators": ["1H Fractal Swing Bias", "Session Liquidity (PDL/Asia/London)", "5m FVG"],
+                "entry": "1H bias aligned; sweep of untaken PDL/Asia/London level between 08:30-11:00 NY; 5m MSS within 6 bars; buy/sell limit at lowest/highest FVG.",
+                "exit": "2R Take Profit, sweep extreme +/- spread Stop Loss, or forced close at 16:00 NY.",
+                "stop_loss": "Below/above sweep extreme + spread buffer",
+                "take_profit": "2R (twice stop distance)",
+            },
+        },
+    },
     {
         "class": RsiMeanReversionEma,
         "period": "2y",
