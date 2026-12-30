@@ -28,15 +28,16 @@ def generate_markdown_report(json_path: str = OUTPUT_PATH, md_path: str = REPORT
         "# Backtest Results",
         f"**Last Updated:** `{last_updated}`\n",
         "## Summary Table",
-        "| Strategy | Asset | TF | Status | Trades | Win Rate | Profit Factor | Net Return | OOS Return | Max DD | Sharpe | Avg R:R |",
-        "| :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+        "| Strategy | Asset | TF | Time Span | Status | Trades | Win Rate | Profit Factor | Net Return | OOS Return | Max DD | Sharpe | Avg R:R |",
+        "| :--- | :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
     ]
 
     for s in strategies:
         m = s["metrics"]
+        time_span = m.get("time_span", s.get("time_span", "N/A"))
         status_badge = "✅ VALIDATED" if s["status"] == "validated" else "❌ REJECTED"
         lines.append(
-            f"| **{s['name']}** | `{s['asset']}` | {s['timeframe']} | {status_badge} | "
+            f"| **{s['name']}** | `{s['asset']}` | {s['timeframe']} | {time_span} | {status_badge} | "
             f"{m['total_trades']} | {m['win_rate_pct']}% | {m['profit_factor']} | "
             f"{m['net_return_pct']}% | {m['out_of_sample_return_pct']}% | "
             f"{m['max_drawdown_pct']}% | {m['sharpe_ratio']} | {m['avg_rr']} |"
@@ -44,10 +45,13 @@ def generate_markdown_report(json_path: str = OUTPUT_PATH, md_path: str = REPORT
 
     lines.append("\n## Strategy Rules & Details")
     for s in strategies:
+        m = s["metrics"]
+        time_span = m.get("time_span", s.get("time_span", "N/A"))
         rules = s.get("rules", {})
         lines.extend([
             f"### {s['name']} (`{s['asset']}` · {s['timeframe']})",
             f"- **Status:** `{s['status'].upper()}`",
+            f"- **Time Span:** {time_span}",
             f"- **Indicators:** {', '.join(rules.get('indicators', []))}",
             f"- **Entry:** {rules.get('entry', 'N/A')}",
             f"- **Exit:** {rules.get('exit', 'N/A')}",
@@ -92,7 +96,8 @@ def main():
 
             metrics = result["metrics"]
             print(
-                f"    Trades: {metrics['total_trades']} | "
+                f"    Span: {metrics.get('time_span', 'N/A')} | "
+                f"Trades: {metrics['total_trades']} | "
                 f"OOS Return: {metrics['out_of_sample_return_pct']}% | "
                 f"PF: {metrics['profit_factor']}\n"
             )
