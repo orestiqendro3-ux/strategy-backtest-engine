@@ -1,6 +1,7 @@
 import glob
 import json
 import math
+import zipfile
 from datetime import datetime, time, timezone
 from pathlib import Path
 import numpy as np
@@ -8,7 +9,8 @@ import pandas as pd
 import yfinance as yf
 from backtesting import Backtest, Strategy
 
-def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "60d") -> pd.DataFrame:
+
+def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "5y") -> pd.DataFrame:
     clean_symbol = symbol.replace("=X", "").replace("/", "").replace("-", "").upper()
 
     all_candidates = (
@@ -27,14 +29,32 @@ def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "60d") -> pd.D
 
     if files:
         print(f"[Data] Matched {len(files)} local file(s) for {clean_symbol}: {files}", flush=True)
-        dfs = [
-            pd.read_csv(
-                f,
-                sep=";",
-                names=["Datetime", "Open", "High", "Low", "Close", "Volume"],
-            )
-            for f in files
-        ]
+        dfs = []
+        for f in files:
+            if f.lower().endswith(".zip"):
+                with zipfile.ZipFile(f, "r") as zf:
+                    csv_members = [m for m in zf.namelist() if m.lower().endswith(".csv")]
+                    for member in csv_members:
+                        with zf.open(member) as csvfile:
+                            dfs.append(
+                                pd.read_csv(
+                                    csvfile,
+                                    sep=";",
+                                    names=["Datetime", "Open", "High", "Low", "Close", "Volume"],
+                                )
+                            )
+            else:
+                dfs.append(
+                    pd.read_csv(
+                        f,
+                        sep=";",
+                        names=["Datetime", "Open", "High", "Low", "Close", "Volume"],
+                    )
+                )
+
+        if not dfs:
+            raise ValueError(f"Matched archive(s) {files} contained no CSV data.")
+
         df = pd.concat(dfs, ignore_index=True)
         df["Datetime"] = pd.to_datetime(df["Datetime"], format="%Y%m%d %H%M%S")
         df.set_index("Datetime", inplace=True)
@@ -86,6 +106,7 @@ def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "60d") -> pd.D
     print(f"[Data] yfinance loaded {len(df):,} bars ({df.index.min()} -> {df.index.max()})", flush=True)
     return df
 
+
 def load_news_timestamps(symbol: str, csv_path: str = "data/high_impact_news.csv") -> tuple[str, ...]:
     path = Path(csv_path)
     if not path.exists():
@@ -101,6 +122,7 @@ def load_news_timestamps(symbol: str, csv_path: str = "data/high_impact_news.csv
 
     print(f"[News] Loaded {len(filtered)} high-impact news events for {sorted(currencies)}.", flush=True)
     return tuple(filtered["datetime_ny"].astype(str).tolist())
+
 
 def compute_1h_bias_series(df_5m: pd.DataFrame) -> pd.Series:
     df_1h = (
@@ -152,6 +174,7 @@ def compute_1h_bias_series(df_5m: pd.DataFrame) -> pd.Series:
     s_1h = pd.Series(bias_1h, index=df_1h.index).shift(1).fillna(0)
     return s_1h.reindex(df_5m.index, method="ffill").fillna(0).astype(int)
 
+
 class SessionSweepFvgStrategy(Strategy):
     risk_pct = 0.01
     rr_ratio = 2.0
@@ -182,6 +205,7 @@ class SessionSweepFvgStrategy(Strategy):
         self.asia_high_taken = False
         self.london_low_taken = False
         self.london_high_taken = False
+        self.asia_started_today = False
 
         self.last_5m_swing_high = np.nan
         self.last_5m_swing_low = np.nan
@@ -246,6 +270,7 @@ class SessionSweepFvgStrategy(Strategy):
             self.pdh_taken = False
             self.london_low_taken = False
             self.london_high_taken = False
+            self.asia_started_today = False
 
             self.traded_today = False
             self.active_setup = None
@@ -256,7 +281,8 @@ class SessionSweepFvgStrategy(Strategy):
         self._update_5m_swings()
 
         if t >= time(20, 0):
-            if t == time(20, 0):
+            if not self.asia_started_today:
+                self.asia_started_today = True
                 self.asia_low = self.data.Low[-1]
                 self.asia_high = self.data.High[-1]
                 self.asia_low_taken = False
@@ -462,21 +488,8 @@ class SessionSweepFvgStrategy(Strategy):
                                 else:
                                     self.sell(size=units, limit=entry, sl=sl, tp=tp)
 
-def run_strategy_backtest(start_date = df.index[0].strftime("%Y-%m-%d")
-end_date = df.index[-1].strftime("%Y-%m-%d")
-days_tested = (df.index[-1] - df.index[0]).days
-years_tested = round(days_tested / 365.25, 1)
 
-return {
-    "strategy": strategy_name,
-    "time_span": f"{start_date} to {end_date} ({years_tested} yrs)",
-    "trades": int(stats["# Trades"]),
-    "win_rate": round(float(stats["Win Rate [%]"]), 2),
-    "profit_factor": round(float(stats["Profit Factor"]), 2),
-    "return_pct": round(float(stats["Return [%]"]), 2),
-    "max_drawdown": round(float(stats["Max. Drawdown [%]"]), 2),
-}
-
+def run_strategy_backtest(
     strategy_cls: type[Strategy],
     strategy_meta: dict,
     df: pd.DataFrame,
@@ -485,6 +498,12 @@ return {
     margin: float = 1 / 30,
     min_trades: int = 100,
 ) -> dict:
+    start_date = df.index[0].strftime("%Y-%m-%d")
+    end_date = df.index[-1].strftime("%Y-%m-%d")
+    days_tested = (df.index[-1] - df.index[0]).days
+    years_tested = round(days_tested / 365.25, 1)
+    time_span = f"{start_date} to {end_date} ({years_tested} yrs)"
+
     split_idx = int(len(df) * 0.70)
     is_df = df.iloc[:split_idx]
     oos_df = df.iloc[split_idx:]
@@ -552,6 +571,7 @@ return {
         "status": status,
         "rules": strategy_meta["rules"],
         "metrics": {
+            "time_span": time_span,
             "total_trades": total_trades,
             "win_rate_pct": win_rate,
             "profit_factor": profit_factor,
@@ -564,6 +584,7 @@ return {
         },
         "equity_curve": equity_curve,
     }
+
 
 def save_strategy_result(result: dict, output_path: str = "data/strategies.json") -> None:
     path = Path(output_path)
