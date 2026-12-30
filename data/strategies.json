@@ -1,5 +1,5 @@
 {
-  "last_updated": "2026-12-30T10:22:46Z",
+  "last_updated": "2026-12-30T10:33:18Z",
   "strategies": [
     {
       "id": "ny-session-sweep-fvg-5m",
@@ -23,13 +23,13 @@
         "time_span": "2020-01-01 to 2025-12-31 (6.0 yrs)",
         "total_trades": 129,
         "win_rate_pct": 42.64,
-        "profit_factor": 1.55,
-        "net_return_pct": 88.09,
-        "max_drawdown_pct": 24.98,
-        "sharpe_ratio": 0.67,
-        "avg_rr": 2.08,
-        "in_sample_return_pct": 68.47,
-        "out_of_sample_return_pct": 11.65
+        "profit_factor": 1.36,
+        "net_return_pct": 25.52,
+        "max_drawdown_pct": 14.99,
+        "sharpe_ratio": 0.5,
+        "avg_rr": 1.85,
+        "in_sample_return_pct": 22.48,
+        "out_of_sample_return_pct": 2.49
       },
       "equity_curve": [
         {
@@ -38,603 +38,603 @@
         },
         {
           "date": "2020-01-15",
-          "balance": 9900.0
+          "balance": 9943.11
         },
         {
           "date": "2020-01-30",
-          "balance": 10158.33
+          "balance": 10066.0
         },
         {
           "date": "2020-02-13",
-          "balance": 11349.42
+          "balance": 10657.25
         },
         {
           "date": "2020-02-27",
-          "balance": 11235.92
+          "balance": 10588.82
         },
         {
           "date": "2020-03-12",
-          "balance": 11235.92
+          "balance": 10588.82
         },
         {
           "date": "2020-03-26",
-          "balance": 11235.92
+          "balance": 10588.82
         },
         {
           "date": "2020-04-09",
-          "balance": 11235.92
+          "balance": 10588.82
         },
         {
           "date": "2020-04-24",
-          "balance": 11346.04
+          "balance": 10623.9
         },
         {
           "date": "2020-05-08",
-          "balance": 11346.04
+          "balance": 10623.9
         },
         {
           "date": "2020-05-22",
-          "balance": 11326.48
+          "balance": 10585.39
         },
         {
           "date": "2020-06-05",
-          "balance": 11326.48
+          "balance": 10585.39
         },
         {
           "date": "2020-06-19",
-          "balance": 11213.22
+          "balance": 10524.29
         },
         {
           "date": "2020-07-05",
-          "balance": 11213.22
+          "balance": 10524.29
         },
         {
           "date": "2020-07-19",
-          "balance": 10990.08
+          "balance": 10398.0
         },
         {
           "date": "2020-08-03",
-          "balance": 10880.18
+          "balance": 10338.74
         },
         {
           "date": "2020-08-17",
-          "balance": 10880.18
+          "balance": 10338.74
         },
         {
           "date": "2020-08-31",
-          "balance": 10880.18
+          "balance": 10338.74
         },
         {
           "date": "2020-09-14",
-          "balance": 10880.18
+          "balance": 10338.74
         },
         {
           "date": "2020-09-28",
-          "balance": 10880.18
+          "balance": 10338.74
         },
         {
           "date": "2020-10-12",
-          "balance": 11097.78
+          "balance": 10428.95
         },
         {
           "date": "2020-10-26",
-          "balance": 11319.73
+          "balance": 10523.54
         },
         {
           "date": "2020-11-10",
-          "balance": 13608.28
+          "balance": 11576.58
         },
         {
           "date": "2020-11-24",
-          "balance": 13608.28
+          "balance": 11576.58
         },
         {
           "date": "2020-12-09",
-          "balance": 13608.28
+          "balance": 11576.58
         },
         {
           "date": "2020-12-23",
-          "balance": 13683.54
+          "balance": 11606.1
         },
         {
           "date": "2021-01-08",
-          "balance": 13897.3
+          "balance": 11697.02
         },
         {
           "date": "2021-01-22",
-          "balance": 14063.99
+          "balance": 11752.87
         },
         {
           "date": "2021-02-05",
-          "balance": 14074.82
+          "balance": 11754.25
         },
         {
           "date": "2021-02-19",
-          "balance": 14074.82
+          "balance": 11754.25
         },
         {
           "date": "2021-03-07",
-          "balance": 13259.71
+          "balance": 11409.0
         },
         {
           "date": "2021-03-21",
-          "balance": 13127.12
+          "balance": 11340.0
         },
         {
           "date": "2021-04-05",
-          "balance": 12865.89
+          "balance": 11210.99
         },
         {
           "date": "2021-04-19",
-          "balance": 12865.89
+          "balance": 11210.99
         },
         {
           "date": "2021-05-03",
-          "balance": 12865.89
+          "balance": 11210.99
         },
         {
           "date": "2021-05-17",
-          "balance": 13122.72
+          "balance": 11314.66
         },
         {
           "date": "2021-06-01",
-          "balance": 13122.72
+          "balance": 11314.66
         },
         {
           "date": "2021-06-15",
-          "balance": 13251.32
+          "balance": 11348.47
         },
         {
           "date": "2021-06-29",
-          "balance": 13251.32
+          "balance": 11348.47
         },
         {
           "date": "2021-07-14",
-          "balance": 13251.32
+          "balance": 11348.47
         },
         {
           "date": "2021-07-28",
-          "balance": 13397.33
+          "balance": 11391.75
         },
         {
           "date": "2021-08-11",
-          "balance": 14737.07
+          "balance": 11949.38
         },
         {
           "date": "2021-08-25",
-          "balance": 15013.72
+          "balance": 12006.84
         },
         {
           "date": "2021-09-08",
-          "balance": 14874.72
+          "balance": 11925.02
         },
         {
           "date": "2021-09-22",
-          "balance": 14874.72
+          "balance": 11925.02
         },
         {
           "date": "2021-10-07",
-          "balance": 14874.72
+          "balance": 11925.02
         },
         {
           "date": "2021-10-21",
-          "balance": 15105.65
+          "balance": 11989.31
         },
         {
           "date": "2021-11-04",
-          "balance": 15105.65
+          "balance": 11989.31
         },
         {
           "date": "2021-11-18",
-          "balance": 15105.65
+          "balance": 11979.59
         },
         {
           "date": "2021-12-02",
-          "balance": 15105.65
+          "balance": 11979.59
         },
         {
           "date": "2021-12-16",
-          "balance": 14805.05
+          "balance": 11841.88
         },
         {
           "date": "2021-12-30",
-          "balance": 14805.05
+          "balance": 11841.88
         },
         {
           "date": "2022-01-14",
-          "balance": 15403.17
+          "balance": 12048.78
         },
         {
           "date": "2022-01-28",
-          "balance": 15403.17
+          "balance": 12048.78
         },
         {
           "date": "2022-02-11",
-          "balance": 15403.17
+          "balance": 12048.78
         },
         {
           "date": "2022-02-25",
-          "balance": 15249.14
+          "balance": 11982.23
         },
         {
           "date": "2022-03-11",
-          "balance": 15398.58
+          "balance": 12024.99
         },
         {
           "date": "2022-03-27",
-          "balance": 15398.58
+          "balance": 12024.99
         },
         {
           "date": "2022-04-11",
-          "balance": 15398.58
+          "balance": 12024.99
         },
         {
           "date": "2022-04-25",
-          "balance": 15706.55
+          "balance": 12138.42
         },
         {
           "date": "2022-05-09",
-          "balance": 16428.37
+          "balance": 12405.99
         },
         {
           "date": "2022-05-23",
-          "balance": 15678.68
+          "balance": 12119.05
         },
         {
           "date": "2022-06-06",
-          "balance": 15521.9
+          "balance": 12050.77
         },
         {
           "date": "2022-06-20",
-          "balance": 15213.01
+          "balance": 11919.97
         },
         {
           "date": "2022-07-04",
-          "balance": 15213.01
+          "balance": 11919.97
         },
         {
           "date": "2022-07-19",
-          "balance": 15060.88
+          "balance": 11854.46
         },
         {
           "date": "2022-08-02",
-          "balance": 15060.88
+          "balance": 11854.46
         },
         {
           "date": "2022-08-16",
-          "balance": 14910.28
+          "balance": 11789.1
         },
         {
           "date": "2022-08-30",
-          "balance": 14910.28
+          "balance": 11789.1
         },
         {
           "date": "2022-09-13",
-          "balance": 14910.28
+          "balance": 11789.1
         },
         {
           "date": "2022-09-27",
-          "balance": 14910.28
+          "balance": 11789.1
         },
         {
           "date": "2022-10-12",
-          "balance": 14761.17
+          "balance": 11724.56
         },
         {
           "date": "2022-10-26",
-          "balance": 15056.4
+          "balance": 11832.01
         },
         {
           "date": "2022-11-09",
-          "balance": 14905.83
+          "balance": 11760.04
         },
         {
           "date": "2022-11-23",
-          "balance": 14742.41
+          "balance": 11689.72
         },
         {
           "date": "2022-12-07",
-          "balance": 14594.98
+          "balance": 11626.05
         },
         {
           "date": "2022-12-21",
-          "balance": 14449.04
+          "balance": 11559.77
         },
         {
           "date": "2023-01-04",
-          "balance": 14161.5
+          "balance": 11427.08
         },
         {
           "date": "2023-01-19",
-          "balance": 13325.78
+          "balance": 11082.96
         },
         {
           "date": "2023-02-02",
-          "balance": 13535.69
+          "balance": 11165.98
         },
         {
           "date": "2023-02-16",
-          "balance": 13513.64
+          "balance": 11151.49
         },
         {
           "date": "2023-03-08",
-          "balance": 13568.05
+          "balance": 11165.82
         },
         {
           "date": "2023-03-28",
-          "balance": 13432.37
+          "balance": 11098.67
         },
         {
           "date": "2023-04-18",
-          "balance": 13701.02
+          "balance": 11193.65
         },
         {
           "date": "2023-05-08",
-          "balance": 13701.02
+          "balance": 11193.65
         },
         {
           "date": "2023-05-29",
-          "balance": 13701.02
+          "balance": 11193.65
         },
         {
           "date": "2023-06-16",
-          "balance": 13701.02
+          "balance": 11193.65
         },
         {
           "date": "2023-07-06",
-          "balance": 14000.99
+          "balance": 11308.76
         },
         {
           "date": "2023-07-27",
-          "balance": 15506.93
+          "balance": 11912.86
         },
         {
           "date": "2023-08-10",
-          "balance": 15351.86
+          "balance": 11846.01
         },
         {
           "date": "2023-08-25",
-          "balance": 15080.91
+          "balance": 11737.62
         },
         {
           "date": "2023-09-08",
-          "balance": 15361.03
+          "balance": 11826.47
         },
         {
           "date": "2023-09-22",
-          "balance": 15207.42
+          "balance": 11751.75
         },
         {
           "date": "2023-10-06",
-          "balance": 15875.02
+          "balance": 12006.59
         },
         {
           "date": "2023-10-20",
-          "balance": 15773.08
+          "balance": 11960.45
         },
         {
           "date": "2023-11-05",
-          "balance": 15615.35
+          "balance": 11882.66
         },
         {
           "date": "2023-11-19",
-          "balance": 15403.63
+          "balance": 11791.2
         },
         {
           "date": "2023-12-04",
-          "balance": 15711.7
+          "balance": 11894.05
         },
         {
           "date": "2023-12-18",
-          "balance": 15399.04
+          "balance": 11761.5
         },
         {
           "date": "2024-01-03",
-          "balance": 15549.95
+          "balance": 11792.55
         },
         {
           "date": "2024-01-17",
-          "balance": 15549.95
+          "balance": 11792.55
         },
         {
           "date": "2024-01-31",
-          "balance": 15860.95
+          "balance": 11897.95
         },
         {
           "date": "2024-02-14",
-          "balance": 15860.95
+          "balance": 11897.95
         },
         {
           "date": "2024-02-28",
-          "balance": 15860.95
+          "balance": 11897.95
         },
         {
           "date": "2024-03-14",
-          "balance": 16847.44
+          "balance": 12247.55
         },
         {
           "date": "2024-03-28",
-          "balance": 16847.44
+          "balance": 12247.55
         },
         {
           "date": "2024-04-11",
-          "balance": 16847.44
+          "balance": 12247.55
         },
         {
           "date": "2024-04-25",
-          "balance": 16678.97
+          "balance": 12180.46
         },
         {
           "date": "2024-05-09",
-          "balance": 16512.18
+          "balance": 12099.76
         },
         {
           "date": "2024-05-23",
-          "balance": 15248.06
+          "balance": 11627.98
         },
         {
           "date": "2024-06-07",
-          "balance": 16082.89
+          "balance": 11921.21
         },
         {
           "date": "2024-06-21",
-          "balance": 17060.93
+          "balance": 12278.38
         },
         {
           "date": "2024-07-05",
-          "balance": 15691.65
+          "balance": 11766.89
         },
         {
           "date": "2024-07-19",
-          "balance": 15494.15
+          "balance": 11691.26
         },
         {
           "date": "2024-08-02",
-          "balance": 15185.81
+          "balance": 11548.92
         },
         {
           "date": "2024-08-18",
-          "balance": 15185.81
+          "balance": 11548.92
         },
         {
           "date": "2024-09-02",
-          "balance": 14883.62
+          "balance": 11411.08
         },
         {
           "date": "2024-09-16",
-          "balance": 14826.87
+          "balance": 11361.26
         },
         {
           "date": "2024-09-30",
-          "balance": 14678.6
+          "balance": 11298.11
         },
         {
           "date": "2024-10-14",
-          "balance": 14744.16
+          "balance": 11295.19
         },
         {
           "date": "2024-10-28",
-          "balance": 14827.54
+          "balance": 11316.55
         },
         {
           "date": "2024-11-11",
-          "balance": 14343.51
+          "balance": 11123.48
         },
         {
           "date": "2024-11-25",
-          "balance": 14339.23
+          "balance": 11104.14
         },
         {
           "date": "2024-12-10",
-          "balance": 14339.23
+          "balance": 11104.14
         },
         {
           "date": "2024-12-24",
-          "balance": 14339.23
+          "balance": 11104.14
         },
         {
           "date": "2025-01-09",
-          "balance": 14195.84
+          "balance": 11036.08
         },
         {
           "date": "2025-01-23",
-          "balance": 14195.84
+          "balance": 11036.08
         },
         {
           "date": "2025-02-06",
-          "balance": 14195.84
+          "balance": 11036.08
         },
         {
           "date": "2025-02-20",
-          "balance": 14479.75
+          "balance": 11143.69
         },
         {
           "date": "2025-03-06",
-          "balance": 14334.96
+          "balance": 11077.72
         },
         {
           "date": "2025-03-20",
-          "balance": 14456.82
+          "balance": 11120.68
         },
         {
           "date": "2025-04-04",
-          "balance": 14312.25
+          "balance": 11060.26
         },
         {
           "date": "2025-04-18",
-          "balance": 14386.92
+          "balance": 11086.93
         },
         {
           "date": "2025-05-02",
-          "balance": 14745.78
+          "balance": 11218.21
         },
         {
           "date": "2025-05-16",
-          "balance": 15040.7
+          "balance": 11322.21
         },
         {
           "date": "2025-05-30",
-          "balance": 15040.7
+          "balance": 11322.21
         },
         {
           "date": "2025-06-15",
-          "balance": 15341.51
+          "balance": 11425.55
         },
         {
           "date": "2025-06-29",
-          "balance": 15648.34
+          "balance": 11533.77
         },
         {
           "date": "2025-07-14",
-          "balance": 15875.14
+          "balance": 11604.96
         },
         {
           "date": "2025-07-28",
-          "balance": 16030.71
+          "balance": 11644.81
         },
         {
           "date": "2025-08-11",
-          "balance": 16030.71
+          "balance": 11644.81
         },
         {
           "date": "2025-08-25",
-          "balance": 15128.31
+          "balance": 11304.88
         },
         {
           "date": "2025-09-08",
-          "balance": 15123.8
+          "balance": 11269.76
         },
         {
           "date": "2025-09-22",
-          "balance": 15168.72
+          "balance": 11280.07
         },
         {
           "date": "2025-10-07",
-          "balance": 15168.72
+          "balance": 11280.07
         },
         {
           "date": "2025-10-21",
-          "balance": 15472.09
+          "balance": 11380.14
         },
         {
           "date": "2025-11-04",
-          "balance": 17459.19
+          "balance": 12100.56
         },
         {
           "date": "2025-11-18",
-          "balance": 19048.51
+          "balance": 12639.82
         },
         {
           "date": "2025-12-02",
-          "balance": 19048.51
+          "balance": 12639.82
         },
         {
           "date": "2025-12-16",
-          "balance": 18809.42
+          "balance": 12552.37
         },
         {
           "date": "2025-12-31",
-          "balance": 18809.42
+          "balance": 12552.37
         }
       ]
     }

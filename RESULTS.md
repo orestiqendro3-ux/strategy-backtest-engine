@@ -1,10 +1,10 @@
 # Backtest Results
-**Last Updated:** `2026-12-30T10:22:46Z`
+**Last Updated:** `2026-12-30T10:33:18Z`
 
 ## Summary Table
 | Strategy | Asset | TF | Time Span | Status | Trades | Win Rate | Profit Factor | Net Return | OOS Return | Max DD | Sharpe | Avg R:R |
 | :--- | :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **NY Session Liquidity Sweep + MSS + FVG (1H/5m)** | `EURUSD=X` | 5m | 2020-01-01 to 2025-12-31 (6.0 yrs) | ✅ VALIDATED | 129 | 42.64% | 1.55 | 88.09% | 11.65% | 24.98% | 0.67 | 2.08 |
+| **NY Session Liquidity Sweep + MSS + FVG (1H/5m)** | `EURUSD=X` | 5m | 2020-01-01 to 2025-12-31 (6.0 yrs) | ✅ VALIDATED | 129 | 42.64% | 1.36 | 25.52% | 2.49% | 14.99% | 0.5 | 1.85 |
 
 ## Strategy Rules & Details
 ### NY Session Liquidity Sweep + MSS + FVG (1H/5m) (`EURUSD=X` · 5m)
