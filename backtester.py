@@ -179,7 +179,7 @@ class SessionSweepFvgStrategy(Strategy):
     risk_pct = 0.01
     rr_ratio = 2.0
     spread_buffer = 0.00015
-    mss_window_bars = 6
+    mss_window_bars = 16
     leverage = 30.0
     news_timestamps = ()
 
@@ -240,14 +240,14 @@ class SessionSweepFvgStrategy(Strategy):
         return int(min(risk_units, max_units))
 
     def _update_5m_swings(self):
-        if len(self.data) < 5:
+        if len(self.data) < 4:
             return
         h = self.data.High
         l = self.data.Low
-        if h[-3] > h[-4] and h[-3] > h[-5] and h[-3] > h[-2] and h[-3] > h[-1]:
-            self.last_5m_swing_high = h[-3]
-        if l[-3] < l[-4] and l[-3] < l[-5] and l[-3] < l[-2] and l[-3] < l[-1]:
-            self.last_5m_swing_low = l[-3]
+        if h[-2] > h[-3] and h[-2] > h[-1]:
+            self.last_5m_swing_high = h[-2]
+        if l[-2] < l[-3] and l[-2] < l[-1]:
+            self.last_5m_swing_low = l[-2]
 
     def next(self):
         ts = self.data.index[-1]
@@ -302,7 +302,8 @@ class SessionSweepFvgStrategy(Strategy):
             self.active_setup = None
             return
 
-        if t >= time(11, 0):
+        # Keep unfilled limit orders active until 13:30 NY so late-morning setups can retrace
+        if t >= time(13, 30):
             if self.orders:
                 self._cancel_all_orders()
             self.active_setup = None
