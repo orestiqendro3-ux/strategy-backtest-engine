@@ -1,5 +1,5 @@
 {
-  "last_updated": "2026-12-29T17:22:51Z",
+  "last_updated": "2026-12-30T09:56:16Z",
   "strategies": [
     {
       "id": "rsi-mean-reversion-ema200-1h",
@@ -1290,6 +1290,7 @@
         "take_profit": "2R (twice stop distance)"
       },
       "metrics": {
+        "time_span": "2020-01-01 to 2025-12-31 (6.0 yrs)",
         "total_trades": 17,
         "win_rate_pct": 41.18,
         "profit_factor": 0.39,
