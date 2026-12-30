@@ -71,7 +71,7 @@ def main():
     for entry in STRATEGIES:
         strategy_cls = entry["class"]
         meta = entry["meta"]
-        period = entry.get("period", "2y")
+        period = entry.get("period", "5y")
 
         print(f"--- Testing: {meta['name']} ({meta['asset']} | {meta['timeframe']}) ---")
 
@@ -104,6 +104,17 @@ def main():
 
         except Exception as e:
             print(f"[Error] Failed testing {meta['name']}: {e}\n")
+
+    # Remove old strategies no longer present in STRATEGIES
+    active_ids = {entry["meta"]["id"] for entry in STRATEGIES}
+    if Path(OUTPUT_PATH).exists():
+        with open(OUTPUT_PATH, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+        payload["strategies"] = [
+            s for s in payload.get("strategies", []) if s["id"] in active_ids
+        ]
+        with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
 
     generate_markdown_report(OUTPUT_PATH, REPORT_PATH)
     print("All strategies processed.")
