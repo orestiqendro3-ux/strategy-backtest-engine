@@ -493,3 +493,127 @@ class SessionSweepFvgStrategy(Strategy):
                             self.sell(size=units, sl=sl, tp=tp)
                         else:
                             self.sell(size=units, limit=entry, sl=sl, tp=tp)
+
+
+def run_strategy_backtest(
+    strategy_cls: type[Strategy],
+    strategy_meta: dict,
+    df: pd.DataFrame,
+    initial_cash: float = 10000.0,
+    commission: float = 0.0,
+    margin: float = 1 / 30,
+    min_trades: int = 100,
+) -> dict:
+    start_date = df.index[0].strftime("%Y-%m-%d")
+    end_date = df.index[-1].strftime("%Y-%m-%d")
+    days_tested = (df.index[-1] - df.index[0]).days
+    years_tested = round(days_tested / 365.25, 1)
+    time_span = f"{start_date} to {end_date} ({years_tested} yrs)"
+
+    split_idx = int(len(df) * 0.70)
+    is_df = df.iloc[:split_idx]
+    oos_df = df.iloc[split_idx:]
+
+    bt_is = Backtest(is_df, strategy_cls, cash=initial_cash, commission=commission, margin=margin, exclusive_orders=True)
+    stats_is = bt_is.run()
+
+    bt_oos = Backtest(oos_df, strategy_cls, cash=initial_cash, commission=commission, margin=margin, exclusive_orders=True)
+    stats_oos = bt_oos.run()
+
+    bt_full = Backtest(df, strategy_cls, cash=initial_cash, commission=commission, margin=margin, exclusive_orders=True)
+    stats_full = bt_full.run()
+
+    strat_inst = stats_full["_strategy"]
+    if hasattr(strat_inst, "stat_days"):
+        print(
+            f"[Funnel] Days: {strat_inst.stat_days} | "
+            f"Sweeps: {strat_inst.stat_sweeps} | "
+            f"MSS: {strat_inst.stat_mss} | "
+            f"FVG: {strat_inst.stat_fvg} | "
+            f"Orders Placed: {strat_inst.stat_orders_placed} | "
+            f"Filled Trades: {int(stats_full['# Trades'])}",
+            flush=True,
+        )
+
+    def clean_num(val, default=0.0):
+        if val is None or (isinstance(val, float) and (math.isnan(val) or math.isinf(val))):
+            return default
+        return round(float(val), 2)
+
+    total_trades = int(stats_full["# Trades"])
+    is_return = clean_num(stats_is["Return [%]"])
+    oos_return = clean_num(stats_oos["Return [%]"])
+    net_return = clean_num(stats_full["Return [%]"])
+    win_rate = clean_num(stats_full["Win Rate [%]"])
+    profit_factor = clean_num(stats_full["Profit Factor"])
+    max_drawdown = abs(clean_num(stats_full["Max. Drawdown [%]"]))
+    sharpe = clean_num(stats_full["Sharpe Ratio"])
+
+    trades_df = stats_full["_trades"]
+    avg_rr = 0.0
+    if not trades_df.empty:
+        wins = trades_df[trades_df["PnL"] > 0]["PnL"]
+        losses = trades_df[trades_df["PnL"] < 0]["PnL"]
+        if len(wins) > 0 and len(losses) > 0:
+            avg_rr = round(float(wins.mean() / abs(losses.mean())), 2)
+
+    is_valid = (total_trades >= min_trades) and (oos_return > 0)
+    status = "validated" if is_valid else "rejected"
+
+    eq_series = stats_full["_equity_curve"]["Equity"]
+    step = max(1, len(eq_series) // 150)
+    sampled_eq = eq_series.iloc[::step]
+    equity_curve = [
+        {"date": idx.strftime("%Y-%m-%d"), "balance": round(float(val), 2)}
+        for idx, val in sampled_eq.items()
+    ]
+
+    return {
+        "id": strategy_meta["id"],
+        "name": strategy_meta["name"],
+        "source_url": strategy_meta.get("source_url", ""),
+        "asset": strategy_meta["asset"],
+        "timeframe": strategy_meta["timeframe"],
+        "status": status,
+        "rules": strategy_meta["rules"],
+        "metrics": {
+            "time_span": time_span,
+            "total_trades": total_trades,
+            "win_rate_pct": win_rate,
+            "profit_factor": profit_factor,
+            "net_return_pct": net_return,
+            "max_drawdown_pct": max_drawdown,
+            "sharpe_ratio": sharpe,
+            "avg_rr": avg_rr,
+            "in_sample_return_pct": is_return,
+            "out_of_sample_return_pct": oos_return,
+        },
+        "equity_curve": equity_curve,
+    }
+
+
+def save_strategy_result(result: dict, output_path: str = "data/strategies.json") -> None:
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    if path.exists():
+        with open(path, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+    else:
+        payload = {"last_updated": "", "strategies": []}
+
+    existing_idx = next(
+        (i for i, s in enumerate(payload["strategies"]) if s["id"] == result["id"]),
+        None,
+    )
+    if existing_idx is not None:
+        payload["strategies"][existing_idx] = result
+    else:
+        payload["strategies"].append(result)
+
+    payload["last_updated"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+
+    print(f"[Saved] {result['name']} ({result['status'].upper()}) -> {output_path}", flush=True)
