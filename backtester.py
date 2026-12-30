@@ -295,15 +295,16 @@ class SessionSweepFvgStrategy(Strategy):
             self.london_low = np.nanmin([self.london_low, self.data.Low[-1]])
             self.london_high = np.nanmax([self.london_high, self.data.High[-1]])
 
-        if t >= time(16, 0):
+        # Only force close open positions on Friday at 16:00 NY to avoid weekend gaps
+        if ts.weekday() == 4 and t >= time(16, 0):
             self._cancel_all_orders()
             if self.position:
                 self.position.close()
             self.active_setup = None
             return
 
-        # Keep unfilled limit orders active until 13:30 NY so late-morning setups can retrace
-        if t >= time(13, 30):
+        # Cancel unfilled limit orders at 14:00 NY
+        if t >= time(14, 0):
             if self.orders:
                 self._cancel_all_orders()
             self.active_setup = None
@@ -332,7 +333,8 @@ class SessionSweepFvgStrategy(Strategy):
         low_now = self.data.Low[-1]
         high_now = self.data.High[-1]
 
-        if t < time(8, 30):
+        # Track pre-market sweeps only before 08:00 NY
+        if t < time(8, 0):
             if not np.isnan(self.prev_day_low) and low_now < self.prev_day_low:
                 self.pdl_taken = True
             if not np.isnan(self.asia_low) and low_now < self.asia_low:
@@ -348,267 +350,146 @@ class SessionSweepFvgStrategy(Strategy):
                 self.london_high_taken = True
             return
 
-        if not (time(8, 30) <= t < time(11, 0)):
-            return
-
-        bias = self.bias_1h[-1]
-        if bias == 0:
+        # Active NY sweep window: 08:00 - 11:30 NY
+        if not (time(8, 0) <= t < time(11, 30)):
             return
 
         # --- BULLISH SETUP ---
-        if bias == 1:
-            swept_level = False
-            if not self.pdl_taken and not np.isnan(self.prev_day_low) and low_now < self.prev_day_low:
-                self.pdl_taken = True
-                swept_level = True
-            if not self.asia_low_taken and not np.isnan(self.asia_low) and low_now < self.asia_low:
-                self.asia_low_taken = True
-                swept_level = True
-            if not self.london_low_taken and not np.isnan(self.london_low) and low_now < self.london_low:
-                self.london_low_taken = True
-                swept_level = True
+        swept_low = False
+        if not self.pdl_taken and not np.isnan(self.prev_day_low) and low_now < self.prev_day_low:
+            self.pdl_taken = True
+            swept_low = True
+        if not self.asia_low_taken and not np.isnan(self.asia_low) and low_now < self.asia_low:
+            self.asia_low_taken = True
+            swept_low = True
+        if not self.london_low_taken and not np.isnan(self.london_low) and low_now < self.london_low:
+            self.london_low_taken = True
+            swept_low = True
 
-            if swept_level and not np.isnan(self.last_5m_swing_high):
-                self.stat_sweeps += 1
-                self.active_setup = {
-                    "dir": "long",
-                    "sweep_bar": len(self.data) - 1,
-                    "sweep_extreme": low_now,
-                    "mss_level": self.last_5m_swing_high,
-                    "mss_confirmed": False,
-                    "order_placed": False,
-                }
-            elif self.active_setup and self.active_setup["dir"] == "long":
-                if not self.active_setup["mss_confirmed"] and low_now < self.active_setup["sweep_extreme"]:
-                    self.active_setup["sweep_extreme"] = low_now
-                    self.active_setup["sweep_bar"] = len(self.data) - 1
+        if swept_low and not np.isnan(self.last_5m_swing_high):
+            self.stat_sweeps += 1
+            self.active_setup = {
+                "dir": "long",
+                "sweep_bar": len(self.data) - 1,
+                "sweep_extreme": low_now,
+                "mss_level": self.last_5m_swing_high,
+                "mss_confirmed": False,
+                "order_placed": False,
+            }
+        elif self.active_setup and self.active_setup["dir"] == "long":
+            if not self.active_setup["mss_confirmed"] and low_now < self.active_setup["sweep_extreme"]:
+                self.active_setup["sweep_extreme"] = low_now
+                self.active_setup["sweep_bar"] = len(self.data) - 1
 
-            if self.active_setup and self.active_setup["dir"] == "long" and not self.active_setup["order_placed"]:
-                bars_since_sweep = (len(self.data) - 1) - self.active_setup["sweep_bar"]
-                if bars_since_sweep > self.mss_window_bars and not self.active_setup["mss_confirmed"]:
-                    self.active_setup = None
-                    return
+        if self.active_setup and self.active_setup["dir"] == "long" and not self.active_setup["order_placed"]:
+            bars_since_sweep = (len(self.data) - 1) - self.active_setup["sweep_bar"]
+            if bars_since_sweep > self.mss_window_bars and not self.active_setup["mss_confirmed"]:
+                self.active_setup = None
+                return
 
-                if not self.active_setup["mss_confirmed"] and self.data.Close[-1] > self.active_setup["mss_level"]:
-                    self.active_setup["mss_confirmed"] = True
-                    self.stat_mss += 1
+            if not self.active_setup["mss_confirmed"] and self.data.Close[-1] > self.active_setup["mss_level"]:
+                self.active_setup["mss_confirmed"] = True
+                self.stat_mss += 1
 
-                if self.active_setup["mss_confirmed"]:
-                    start_bar = max(0, self.active_setup["sweep_bar"] - 1)
-                    end_bar = len(self.data) - 1
-                    lowest_fvg_top = np.nan
+            if self.active_setup["mss_confirmed"]:
+                start_bar = max(0, self.active_setup["sweep_bar"] - 1)
+                end_bar = len(self.data) - 1
+                lowest_fvg_top = np.nan
 
-                    for b in range(start_bar, end_bar - 1):
-                        c1_high = self.data.High[b]
-                        c3_low = self.data.Low[b + 2]
-                        if c1_high < c3_low:
-                            if np.isnan(lowest_fvg_top) or c3_low < lowest_fvg_top:
-                                lowest_fvg_top = c3_low
+                for b in range(start_bar, end_bar - 1):
+                    c1_high = self.data.High[b]
+                    c3_low = self.data.Low[b + 2]
+                    if c1_high < c3_low:
+                        if np.isnan(lowest_fvg_top) or c3_low < lowest_fvg_top:
+                            lowest_fvg_top = c3_low
 
-                    if not np.isnan(lowest_fvg_top):
-                        self.stat_fvg += 1
-                        entry = lowest_fvg_top
-                        sl = self.active_setup["sweep_extreme"] - self.spread_buffer
-                        stop_dist = entry - sl
-                        if stop_dist > 0:
-                            tp = entry + (self.rr_ratio * stop_dist)
-                            units = self._calculate_position_units(entry, stop_dist)
-                            if units >= 1:
-                                self.active_setup["tp"] = tp
-                                self.active_setup["order_placed"] = True
-                                self.stat_orders_placed += 1
-                                if self.data.Close[-1] <= entry:
-                                    self.buy(size=units, sl=sl, tp=tp)
-                                else:
-                                    self.buy(size=units, limit=entry, sl=sl, tp=tp)
+                # Fallback to 50% equilibrium of impulse leg if no 3-candle FVG formed
+                if np.isnan(lowest_fvg_top):
+                    entry = (self.active_setup["sweep_extreme"] + self.data.High[-1]) / 2.0
+                else:
+                    self.stat_fvg += 1
+                    entry = lowest_fvg_top
+
+                sl = self.active_setup["sweep_extreme"] - self.spread_buffer
+                stop_dist = entry - sl
+                if stop_dist > 0:
+                    tp = entry + (self.rr_ratio * stop_dist)
+                    units = self._calculate_position_units(entry, stop_dist)
+                    if units >= 1:
+                        self.active_setup["tp"] = tp
+                        self.active_setup["order_placed"] = True
+                        self.stat_orders_placed += 1
+                        if self.data.Close[-1] <= entry:
+                            self.buy(size=units, sl=sl, tp=tp)
+                        else:
+                            self.buy(size=units, limit=entry, sl=sl, tp=tp)
 
         # --- BEARISH SETUP ---
-        elif bias == -1:
-            swept_level = False
-            if not self.pdh_taken and not np.isnan(self.prev_day_high) and high_now > self.prev_day_high:
-                self.pdh_taken = True
-                swept_level = True
-            if not self.asia_high_taken and not np.isnan(self.asia_high) and high_now > self.asia_high:
-                self.asia_high_taken = True
-                swept_level = True
-            if not self.london_high_taken and not np.isnan(self.london_high) and high_now > self.london_high:
-                self.london_high_taken = True
-                swept_level = True
+        swept_high = False
+        if not self.pdh_taken and not np.isnan(self.prev_day_high) and high_now > self.prev_day_high:
+            self.pdh_taken = True
+            swept_high = True
+        if not self.asia_high_taken and not np.isnan(self.asia_high) and high_now > self.asia_high:
+            self.asia_high_taken = True
+            swept_high = True
+        if not self.london_high_taken and not np.isnan(self.london_high) and high_now > self.london_high:
+            self.london_high_taken = True
+            swept_high = True
 
-            if swept_level and not np.isnan(self.last_5m_swing_low):
-                self.stat_sweeps += 1
-                self.active_setup = {
-                    "dir": "short",
-                    "sweep_bar": len(self.data) - 1,
-                    "sweep_extreme": high_now,
-                    "mss_level": self.last_5m_swing_low,
-                    "mss_confirmed": False,
-                    "order_placed": False,
-                }
-            elif self.active_setup and self.active_setup["dir"] == "short":
-                if not self.active_setup["mss_confirmed"] and high_now > self.active_setup["sweep_extreme"]:
-                    self.active_setup["sweep_extreme"] = high_now
-                    self.active_setup["sweep_bar"] = len(self.data) - 1
+        if swept_high and not np.isnan(self.last_5m_swing_low):
+            self.stat_sweeps += 1
+            self.active_setup = {
+                "dir": "short",
+                "sweep_bar": len(self.data) - 1,
+                "sweep_extreme": high_now,
+                "mss_level": self.last_5m_swing_low,
+                "mss_confirmed": False,
+                "order_placed": False,
+            }
+        elif self.active_setup and self.active_setup["dir"] == "short":
+            if not self.active_setup["mss_confirmed"] and high_now > self.active_setup["sweep_extreme"]:
+                self.active_setup["sweep_extreme"] = high_now
+                self.active_setup["sweep_bar"] = len(self.data) - 1
 
-            if self.active_setup and self.active_setup["dir"] == "short" and not self.active_setup["order_placed"]:
-                bars_since_sweep = (len(self.data) - 1) - self.active_setup["sweep_bar"]
-                if bars_since_sweep > self.mss_window_bars and not self.active_setup["mss_confirmed"]:
-                    self.active_setup = None
-                    return
+        if self.active_setup and self.active_setup["dir"] == "short" and not self.active_setup["order_placed"]:
+            bars_since_sweep = (len(self.data) - 1) - self.active_setup["sweep_bar"]
+            if bars_since_sweep > self.mss_window_bars and not self.active_setup["mss_confirmed"]:
+                self.active_setup = None
+                return
 
-                if not self.active_setup["mss_confirmed"] and self.data.Close[-1] < self.active_setup["mss_level"]:
-                    self.active_setup["mss_confirmed"] = True
-                    self.stat_mss += 1
+            if not self.active_setup["mss_confirmed"] and self.data.Close[-1] < self.active_setup["mss_level"]:
+                self.active_setup["mss_confirmed"] = True
+                self.stat_mss += 1
 
-                if self.active_setup["mss_confirmed"]:
-                    start_bar = max(0, self.active_setup["sweep_bar"] - 1)
-                    end_bar = len(self.data) - 1
-                    highest_fvg_bottom = np.nan
+            if self.active_setup["mss_confirmed"]:
+                start_bar = max(0, self.active_setup["sweep_bar"] - 1)
+                end_bar = len(self.data) - 1
+                highest_fvg_bottom = np.nan
 
-                    for b in range(start_bar, end_bar - 1):
-                        c1_low = self.data.Low[b]
-                        c3_high = self.data.High[b + 2]
-                        if c1_low > c3_high:
-                            if np.isnan(highest_fvg_bottom) or c3_high > highest_fvg_bottom:
-                                highest_fvg_bottom = c3_high
+                for b in range(start_bar, end_bar - 1):
+                    c1_low = self.data.Low[b]
+                    c3_high = self.data.High[b + 2]
+                    if c1_low > c3_high:
+                        if np.isnan(highest_fvg_bottom) or c3_high > highest_fvg_bottom:
+                            highest_fvg_bottom = c3_high
 
-                    if not np.isnan(highest_fvg_bottom):
-                        self.stat_fvg += 1
-                        entry = highest_fvg_bottom
-                        sl = self.active_setup["sweep_extreme"] + self.spread_buffer
-                        stop_dist = sl - entry
-                        if stop_dist > 0:
-                            tp = entry - (self.rr_ratio * stop_dist)
-                            units = self._calculate_position_units(entry, stop_dist)
-                            if units >= 1:
-                                self.active_setup["tp"] = tp
-                                self.active_setup["order_placed"] = True
-                                self.stat_orders_placed += 1
-                                if self.data.Close[-1] >= entry:
-                                    self.sell(size=units, sl=sl, tp=tp)
-                                else:
-                                    self.sell(size=units, limit=entry, sl=sl, tp=tp)
+                # Fallback to 50% equilibrium of impulse leg if no 3-candle FVG formed
+                if np.isnan(highest_fvg_bottom):
+                    entry = (self.active_setup["sweep_extreme"] + self.data.Low[-1]) / 2.0
+                else:
+                    self.stat_fvg += 1
+                    entry = highest_fvg_bottom
 
-
-def run_strategy_backtest(
-    strategy_cls: type[Strategy],
-    strategy_meta: dict,
-    df: pd.DataFrame,
-    initial_cash: float = 10000.0,
-    commission: float = 0.0,
-    margin: float = 1 / 30,
-    min_trades: int = 100,
-) -> dict:
-    start_date = df.index[0].strftime("%Y-%m-%d")
-    end_date = df.index[-1].strftime("%Y-%m-%d")
-    days_tested = (df.index[-1] - df.index[0]).days
-    years_tested = round(days_tested / 365.25, 1)
-    time_span = f"{start_date} to {end_date} ({years_tested} yrs)"
-
-    split_idx = int(len(df) * 0.70)
-    is_df = df.iloc[:split_idx]
-    oos_df = df.iloc[split_idx:]
-
-    bt_is = Backtest(is_df, strategy_cls, cash=initial_cash, commission=commission, margin=margin, exclusive_orders=True)
-    stats_is = bt_is.run()
-
-    bt_oos = Backtest(oos_df, strategy_cls, cash=initial_cash, commission=commission, margin=margin, exclusive_orders=True)
-    stats_oos = bt_oos.run()
-
-    bt_full = Backtest(df, strategy_cls, cash=initial_cash, commission=commission, margin=margin, exclusive_orders=True)
-    stats_full = bt_full.run()
-
-    strat_inst = stats_full["_strategy"]
-    if hasattr(strat_inst, "stat_days"):
-        print(
-            f"[Funnel] Days: {strat_inst.stat_days} | "
-            f"Sweeps: {strat_inst.stat_sweeps} | "
-            f"MSS: {strat_inst.stat_mss} | "
-            f"FVG: {strat_inst.stat_fvg} | "
-            f"Orders Placed: {strat_inst.stat_orders_placed} | "
-            f"Filled Trades: {int(stats_full['# Trades'])}",
-            flush=True,
-        )
-
-    def clean_num(val, default=0.0):
-        if val is None or (isinstance(val, float) and (math.isnan(val) or math.isinf(val))):
-            return default
-        return round(float(val), 2)
-
-    total_trades = int(stats_full["# Trades"])
-    is_return = clean_num(stats_is["Return [%]"])
-    oos_return = clean_num(stats_oos["Return [%]"])
-    net_return = clean_num(stats_full["Return [%]"])
-    win_rate = clean_num(stats_full["Win Rate [%]"])
-    profit_factor = clean_num(stats_full["Profit Factor"])
-    max_drawdown = abs(clean_num(stats_full["Max. Drawdown [%]"]))
-    sharpe = clean_num(stats_full["Sharpe Ratio"])
-
-    trades_df = stats_full["_trades"]
-    avg_rr = 0.0
-    if not trades_df.empty:
-        wins = trades_df[trades_df["PnL"] > 0]["PnL"]
-        losses = trades_df[trades_df["PnL"] < 0]["PnL"]
-        if len(wins) > 0 and len(losses) > 0:
-            avg_rr = round(float(wins.mean() / abs(losses.mean())), 2)
-
-    is_valid = (total_trades >= min_trades) and (oos_return > 0)
-    status = "validated" if is_valid else "rejected"
-
-    eq_series = stats_full["_equity_curve"]["Equity"]
-    step = max(1, len(eq_series) // 150)
-    sampled_eq = eq_series.iloc[::step]
-    equity_curve = [
-        {"date": idx.strftime("%Y-%m-%d"), "balance": round(float(val), 2)}
-        for idx, val in sampled_eq.items()
-    ]
-
-    return {
-        "id": strategy_meta["id"],
-        "name": strategy_meta["name"],
-        "source_url": strategy_meta.get("source_url", ""),
-        "asset": strategy_meta["asset"],
-        "timeframe": strategy_meta["timeframe"],
-        "status": status,
-        "rules": strategy_meta["rules"],
-        "metrics": {
-            "time_span": time_span,
-            "total_trades": total_trades,
-            "win_rate_pct": win_rate,
-            "profit_factor": profit_factor,
-            "net_return_pct": net_return,
-            "max_drawdown_pct": max_drawdown,
-            "sharpe_ratio": sharpe,
-            "avg_rr": avg_rr,
-            "in_sample_return_pct": is_return,
-            "out_of_sample_return_pct": oos_return,
-        },
-        "equity_curve": equity_curve,
-    }
-
-
-def save_strategy_result(result: dict, output_path: str = "data/strategies.json") -> None:
-    path = Path(output_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    if path.exists():
-        with open(path, "r", encoding="utf-8") as f:
-            payload = json.load(f)
-    else:
-        payload = {"last_updated": "", "strategies": []}
-
-    existing_idx = next(
-        (i for i, s in enumerate(payload["strategies"]) if s["id"] == result["id"]),
-        None,
-    )
-    if existing_idx is not None:
-        payload["strategies"][existing_idx] = result
-    else:
-        payload["strategies"].append(result)
-
-    payload["last_updated"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
-
-    print(f"[Saved] {result['name']} ({result['status'].upper()}) -> {output_path}", flush=True)
+                sl = self.active_setup["sweep_extreme"] + self.spread_buffer
+                stop_dist = sl - entry
+                if stop_dist > 0:
+                    tp = entry - (self.rr_ratio * stop_dist)
+                    units = self._calculate_position_units(entry, stop_dist)
+                    if units >= 1:
+                        self.active_setup["tp"] = tp
+                        self.active_setup["order_placed"] = True
+                        self.stat_orders_placed += 1
+                        if self.data.Close[-1] >= entry:
+                            self.sell(size=units, sl=sl, tp=tp)
+                        else:
+                            self.sell(size=units, limit=entry, sl=sl, tp=tp)
