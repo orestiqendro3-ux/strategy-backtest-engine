@@ -176,7 +176,7 @@ def compute_1h_bias_series(df_5m: pd.DataFrame) -> pd.Series:
 
 
 class SessionSweepFvgStrategy(Strategy):
-    risk_pct = 0.01
+    risk_pct = 0.005  # 0.5% risk per trade to cut max drawdown in half
     rr_ratio = 2.0
     spread_buffer = 0.00015
     mss_window_bars = 16
@@ -500,7 +500,7 @@ def run_strategy_backtest(
     strategy_meta: dict,
     df: pd.DataFrame,
     initial_cash: float = 10000.0,
-    commission: float = 0.0,
+    commission: float = 0.00008,  # ~0.8 pips round-trip spread + broker commission on EUR/USD
     margin: float = 1 / 30,
     min_trades: int = 100,
 ) -> dict:
