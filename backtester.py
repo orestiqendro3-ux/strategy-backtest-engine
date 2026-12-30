@@ -9,7 +9,6 @@ import pandas as pd
 import yfinance as yf
 from backtesting import Backtest, Strategy
 
-
 def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "5y") -> pd.DataFrame:
     clean_symbol = symbol.replace("=X", "").replace("/", "").replace("-", "").upper()
 
@@ -106,7 +105,6 @@ def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "5y") -> pd.Da
     print(f"[Data] yfinance loaded {len(df):,} bars ({df.index.min()} -> {df.index.max()})", flush=True)
     return df
 
-
 def load_news_timestamps(symbol: str, csv_path: str = "data/high_impact_news.csv") -> tuple[str, ...]:
     path = Path(csv_path)
     if not path.exists():
@@ -122,7 +120,6 @@ def load_news_timestamps(symbol: str, csv_path: str = "data/high_impact_news.csv
 
     print(f"[News] Loaded {len(filtered)} high-impact news events for {sorted(currencies)}.", flush=True)
     return tuple(filtered["datetime_ny"].astype(str).tolist())
-
 
 def compute_1h_bias_series(df_5m: pd.DataFrame) -> pd.Series:
     df_1h = (
@@ -174,19 +171,28 @@ def compute_1h_bias_series(df_5m: pd.DataFrame) -> pd.Series:
     s_1h = pd.Series(bias_1h, index=df_1h.index).shift(1).fillna(0)
     return s_1h.reindex(df_5m.index, method="ffill").fillna(0).astype(int)
 
-
 class SessionSweepFvgStrategy(Strategy):
-    risk_pct = 0.005  # 0.5% risk per trade to cut max drawdown in half
+    risk_pct = 0.0025  # 0.25% risk per trade for prop-firm drawdown safety across multiple pairs
     rr_ratio = 2.0
     spread_buffer = 0.00015
     mss_window_bars = 16
     leverage = 30.0
     news_timestamps = ()
+    asset_symbol = "EURUSD"
 
     def init(self):
         df = self.data.df
         self.bias_1h = self.I(lambda: compute_1h_bias_series(df).values, name="Bias1H")
         self.news_times = pd.to_datetime(list(self.news_timestamps))
+
+        # Apply slightly wider spread buffer for GBP pairs
+        clean_sym = str(self.asset_symbol).replace("=X", "").upper()
+        if "GBP" in clean_sym:
+            self.active_spread_buffer = 0.00020
+        elif "JPY" in clean_sym:
+            self.active_spread_buffer = 0.020
+        else:
+            self.active_spread_buffer = self.spread_buffer
 
         self.current_ny_date = None
         self.prev_day_low = np.nan
@@ -410,7 +416,7 @@ class SessionSweepFvgStrategy(Strategy):
                     self.stat_fvg += 1
                     entry = lowest_fvg_top
 
-                sl = self.active_setup["sweep_extreme"] - self.spread_buffer
+                sl = self.active_setup["sweep_extreme"] - self.active_spread_buffer
                 stop_dist = entry - sl
                 if stop_dist > 0:
                     tp = entry + (self.rr_ratio * stop_dist)
@@ -480,7 +486,7 @@ class SessionSweepFvgStrategy(Strategy):
                     self.stat_fvg += 1
                     entry = highest_fvg_bottom
 
-                sl = self.active_setup["sweep_extreme"] + self.spread_buffer
+                sl = self.active_setup["sweep_extreme"] + self.active_spread_buffer
                 stop_dist = sl - entry
                 if stop_dist > 0:
                     tp = entry - (self.rr_ratio * stop_dist)
@@ -494,16 +500,19 @@ class SessionSweepFvgStrategy(Strategy):
                         else:
                             self.sell(size=units, limit=entry, sl=sl, tp=tp)
 
-
 def run_strategy_backtest(
     strategy_cls: type[Strategy],
     strategy_meta: dict,
     df: pd.DataFrame,
     initial_cash: float = 10000.0,
-    commission: float = 0.00008,  # ~0.8 pips round-trip spread + broker commission on EUR/USD
+    commission: float = 0.00008,  # ~0.8 pips round-trip spread + broker commission
     margin: float = 1 / 30,
     min_trades: int = 100,
 ) -> dict:
+    # Pass asset symbol into strategy class for pair-specific spread buffers
+    if hasattr(strategy_cls, "asset_symbol"):
+        strategy_cls.asset_symbol = strategy_meta.get("asset", "EURUSD")
+
     start_date = df.index[0].strftime("%Y-%m-%d")
     end_date = df.index[-1].strftime("%Y-%m-%d")
     days_tested = (df.index[-1] - df.index[0]).days
@@ -526,7 +535,7 @@ def run_strategy_backtest(
     strat_inst = stats_full["_strategy"]
     if hasattr(strat_inst, "stat_days"):
         print(
-            f"[Funnel] Days: {strat_inst.stat_days} | "
+            f"[Funnel - {strategy_meta['asset']}] Days: {strat_inst.stat_days} | "
             f"Sweeps: {strat_inst.stat_sweeps} | "
             f"MSS: {strat_inst.stat_mss} | "
             f"FVG: {strat_inst.stat_fvg} | "
@@ -590,7 +599,6 @@ def run_strategy_backtest(
         },
         "equity_curve": equity_curve,
     }
-
 
 def save_strategy_result(result: dict, output_path: str = "data/strategies.json") -> None:
     path = Path(output_path)
