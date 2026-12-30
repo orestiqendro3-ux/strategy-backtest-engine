@@ -462,7 +462,21 @@ class SessionSweepFvgStrategy(Strategy):
                                 else:
                                     self.sell(size=units, limit=entry, sl=sl, tp=tp)
 
-def run_strategy_backtest(
+def run_strategy_backtest(start_date = df.index[0].strftime("%Y-%m-%d")
+end_date = df.index[-1].strftime("%Y-%m-%d")
+days_tested = (df.index[-1] - df.index[0]).days
+years_tested = round(days_tested / 365.25, 1)
+
+return {
+    "strategy": strategy_name,
+    "time_span": f"{start_date} to {end_date} ({years_tested} yrs)",
+    "trades": int(stats["# Trades"]),
+    "win_rate": round(float(stats["Win Rate [%]"]), 2),
+    "profit_factor": round(float(stats["Profit Factor"]), 2),
+    "return_pct": round(float(stats["Return [%]"]), 2),
+    "max_drawdown": round(float(stats["Max. Drawdown [%]"]), 2),
+}
+
     strategy_cls: type[Strategy],
     strategy_meta: dict,
     df: pd.DataFrame,
