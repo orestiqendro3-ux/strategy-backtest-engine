@@ -1,11 +1,11 @@
 # Backtest Results
-**Last Updated:** `2026-12-31T14:04:48Z`
+**Last Updated:** `2026-12-31T14:26:34Z`
 
 ## Summary Table
 | Strategy | Asset | TF | Time Span | Status | Trades | Win Rate | Profit Factor | Net Return | OOS Return | Max DD | Sharpe | Avg R:R |
 | :--- | :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **NY Session Liquidity Sweep + MSS + FVG (EURUSD)** | `EURUSD=X` | 5m | 2020-01-01 to 2025-12-31 (6.0 yrs) | ❌ REJECTED | 931 | 36.41% | 0.82 | -44.67% | -20.72% | 51.22% | -1.18 | 1.32 |
-| **NY Session Liquidity Sweep + MSS + FVG (GBPUSD)** | `GBPUSD=X` | 5m | 2020-01-01 to 2025-12-31 (6.0 yrs) | ❌ REJECTED | 941 | 32.09% | 0.7 | -51.89% | -18.53% | 52.82% | -1.58 | 1.41 |
+| **NY Session Liquidity Sweep + MSS + FVG (EURUSD)** | `EURUSD=X` | 5m | 2020-01-01 to 2025-12-31 (6.0 yrs) | ❌ REJECTED | 61 | 47.54% | 0.6 | -9.12% | -1.26% | 13.12% | -0.52 | 0.62 |
+| **NY Session Liquidity Sweep + MSS + FVG (GBPUSD)** | `GBPUSD=X` | 5m | 2020-01-01 to 2025-12-31 (6.0 yrs) | ❌ REJECTED | 49 | 36.73% | 0.59 | -3.98% | 1.34% | 9.08% | -0.29 | 1.29 |
 
 ## Strategy Rules & Details
 ### NY Session Liquidity Sweep + MSS + FVG (EURUSD) (`EURUSD=X` · 5m)
