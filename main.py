@@ -72,6 +72,7 @@ def main():
         strategy_cls = entry["class"]
         meta = entry["meta"]
         period = entry.get("period", "5y")
+        params = entry.get("params", {})
 
         print(f"--- Testing: {meta['name']} ({meta['asset']} | {meta['timeframe']}) ---")
 
@@ -81,6 +82,11 @@ def main():
                 timeframe=meta["timeframe"],
                 period=period,
             )
+
+            # Apply strategy-specific parameters from strategies.py
+            for param_key, param_val in params.items():
+                if hasattr(strategy_cls, param_key):
+                    setattr(strategy_cls, param_key, param_val)
 
             # Attach high-impact news dates if the strategy supports news filtering
             if hasattr(strategy_cls, "news_timestamps"):
@@ -98,6 +104,8 @@ def main():
             print(
                 f"    Span: {metrics.get('time_span', 'N/A')} | "
                 f"Trades: {metrics['total_trades']} | "
+                f"Win Rate: {metrics['win_rate_pct']}% | "
+                f"Avg R:R: {metrics['avg_rr']} | "
                 f"OOS Return: {metrics['out_of_sample_return_pct']}% | "
                 f"PF: {metrics['profit_factor']}\n"
             )
