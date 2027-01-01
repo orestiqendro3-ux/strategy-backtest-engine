@@ -9,6 +9,7 @@ import pandas as pd
 import yfinance as yf
 from backtesting import Backtest, Strategy
 
+
 def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "5y") -> pd.DataFrame:
     clean_symbol = symbol.replace("=X", "").replace("/", "").replace("-", "").upper()
 
@@ -110,6 +111,7 @@ def fetch_ohlcv(symbol: str, timeframe: str = "5m", period: str = "5y") -> pd.Da
     print(f"[Data] yfinance loaded {len(df):,} bars ({df.index.min()} -> {df.index.max()})", flush=True)
     return df
 
+
 def load_news_timestamps(symbol: str, csv_path: str = "data/high_impact_news.csv") -> tuple[str, ...]:
     path = Path(csv_path)
     if not path.exists():
@@ -125,6 +127,7 @@ def load_news_timestamps(symbol: str, csv_path: str = "data/high_impact_news.csv
 
     print(f"[News] Loaded {len(filtered)} high-impact news events for {sorted(currencies)}.", flush=True)
     return tuple(filtered["datetime_ny"].astype(str).tolist())
+
 
 def compute_1h_bias_series(df_5m: pd.DataFrame) -> pd.Series:
     df_1h = (
@@ -176,9 +179,10 @@ def compute_1h_bias_series(df_5m: pd.DataFrame) -> pd.Series:
     s_1h = pd.Series(bias_1h, index=df_1h.index).shift(1).fillna(0)
     return s_1h.reindex(df_5m.index, method="ffill").fillna(0).astype(int)
 
+
 class SessionSweepFvgStrategy(Strategy):
     risk_pct = 0.0025  # 0.25% risk per trade
-    rr_ratio = 2.0
+    rr_ratio = 2.0     # Fixed 2.0 Risk-to-Reward requirement
     spread_buffer = 0.00015
     mss_window_bars = 18
     leverage = 30.0
@@ -193,19 +197,19 @@ class SessionSweepFvgStrategy(Strategy):
         clean_sym = str(self.asset_symbol).replace("=X", "").upper()
         if "GBP" in clean_sym:
             self.active_spread_buffer = 0.00020
-            self.min_stop_dist = 0.0009  # 9 pips minimum stop
+            self.min_stop_dist = 0.0012  # 12 pips minimum stop to protect realized 2.0 R:R
             self.max_stop_dist = 0.0045
             self.max_mss_dist = 0.0018
         elif "JPY" in clean_sym:
             self.active_spread_buffer = 0.020
-            self.min_stop_dist = 0.09
+            self.min_stop_dist = 0.12
             self.max_stop_dist = 0.45
             self.max_mss_dist = 0.18
         else:
             self.active_spread_buffer = self.spread_buffer
-            self.min_stop_dist = 0.0007  # 7 pips minimum stop to protect realized R:R
+            self.min_stop_dist = 0.0010  # 10 pips minimum stop to protect realized 2.0 R:R
             self.max_stop_dist = 0.0040  # 40 pips max stop
-            self.max_mss_dist = 0.0014  # 14 pips max distance to MSS level
+            self.max_mss_dist = 0.0014   # 14 pips max distance to MSS level
 
         self.current_ny_date = None
         self.prev_day_low = np.nan
@@ -273,7 +277,7 @@ class SessionSweepFvgStrategy(Strategy):
         self.short_setup = None
 
     def _get_active_session(self, t: time):
-        # London Killzone (02:00-05:00 NY / 08:00-11:00 CET) & NY Killzone (08:00-11:30 NY / 14:00-17:30 CET)
+        # London Killzone (02:00-05:00 NY) & NY Killzone (08:00-11:30 NY)
         if time(2, 0) <= t < time(5, 0):
             return "london"
         if time(8, 0) <= t < time(11, 30):
@@ -346,7 +350,21 @@ class SessionSweepFvgStrategy(Strategy):
         if self.position:
             if active_sess:
                 self.session_traded.add(active_sess)
+
+            # Lock exact 2.0 R:R based on actual fill price (next bar Open)
+            if self.trades:
+                trade = self.trades[-1]
+                if not getattr(trade, "_rr_adjusted", False) and trade.sl is not None:
+                    actual_entry = trade.entry_price
+                    actual_risk = abs(actual_entry - trade.sl)
+                    if actual_risk > 0:
+                        if trade.is_long:
+                            trade.tp = actual_entry + (self.rr_ratio * actual_risk)
+                        else:
+                            trade.tp = actual_entry - (self.rr_ratio * actual_risk)
+                    trade._rr_adjusted = True
             return
+
         if self.orders:
             return
         if active_sess and active_sess in self.session_traded:
@@ -510,6 +528,7 @@ class SessionSweepFvgStrategy(Strategy):
                                 self.sell(size=units, sl=sl, tp=tp)
                                 return
 
+
 def run_strategy_backtest(
     strategy_cls: type[Strategy],
     strategy_meta: dict,
@@ -518,6 +537,8 @@ def run_strategy_backtest(
     commission: float = 0.00008,  # ~0.8 pips round-trip spread + broker commission
     margin: float = 1 / 30,
     min_trades: int = 100,
+    min_rr: float = 1.90,
+    min_pf: float = 1.05,
 ) -> dict:
     if hasattr(strategy_cls, "asset_symbol"):
         strategy_cls.asset_symbol = strategy_meta.get("asset", "EURUSD")
@@ -575,7 +596,12 @@ def run_strategy_backtest(
         if len(wins) > 0 and len(losses) > 0:
             avg_rr = round(float(wins.mean() / abs(losses.mean())), 2)
 
-    is_valid = (total_trades >= min_trades) and (oos_return > 0)
+    is_valid = (
+        (total_trades >= min_trades)
+        and (oos_return > 0)
+        and (avg_rr >= min_rr)
+        and (profit_factor >= min_pf)
+    )
     status = "validated" if is_valid else "rejected"
 
     eq_series = stats_full["_equity_curve"]["Equity"]
@@ -608,6 +634,7 @@ def run_strategy_backtest(
         },
         "equity_curve": equity_curve,
     }
+
 
 def save_strategy_result(result: dict, output_path: str = "data/strategies.json") -> None:
     path = Path(output_path)
