@@ -1,13 +1,13 @@
 # Backtest Results
-**Last Updated:** `2027-01-02T13:06:49Z`
+**Last Updated:** `2027-01-02T13:57:51Z`
 
 ## Summary Table
 | Strategy | Asset | TF | Time Span | Status | Trades | Win Rate | Profit Factor | Net Return | OOS Return | Max DD | Sharpe | Avg R:R |
 | :--- | :--- | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Session Liquidity Sweep + MSS + FVG Limit (EURUSD 15m)** | `EURUSD=X` | 15m | 2020-01-01 to 2025-12-31 (6.0 yrs) | ❌ REJECTED | 281 | 30.96% | 0.61 | -24.21% | -1.12% | 27.44% | -1.16 | 1.37 |
-| **Session Liquidity Sweep + MSS + FVG Limit (EURUSD 30m)** | `EURUSD=X` | 30m | 2020-01-01 to 2025-12-31 (6.0 yrs) | ❌ REJECTED | 171 | 38.6% | 0.85 | -5.72% | -2.93% | 8.97% | -0.3 | 1.34 |
-| **Session Liquidity Sweep + MSS + FVG Limit (GBPUSD 15m)** | `GBPUSD=X` | 15m | 2020-01-01 to 2025-12-31 (6.0 yrs) | ❌ REJECTED | 270 | 32.22% | 0.85 | -16.26% | -1.65% | 20.05% | -0.58 | 1.59 |
-| **Session Liquidity Sweep + MSS + FVG Limit (GBPUSD 30m)** | `GBPUSD=X` | 30m | 2020-01-01 to 2025-12-31 (6.0 yrs) | ❌ REJECTED | 168 | 36.9% | 0.81 | -9.68% | -3.31% | 15.87% | -0.4 | 1.35 |
+| **Session Liquidity Sweep + MSS + FVG Limit (EURUSD 15m)** | `EURUSD=X` | 15m | 2020-01-01 to 2025-12-31 (6.0 yrs) | ❌ REJECTED | 37 | 40.54% | 1.78 | 3.57% | 2.88% | 2.52% | 0.41 | 2.22 |
+| **Session Liquidity Sweep + MSS + FVG Limit (EURUSD 30m)** | `EURUSD=X` | 30m | 2020-01-01 to 2025-12-31 (6.0 yrs) | ❌ REJECTED | 14 | 28.57% | 1.8 | 0.98% | -0.85% | 1.58% | 0.16 | 3.3 |
+| **Session Liquidity Sweep + MSS + FVG Limit (GBPUSD 15m)** | `GBPUSD=X` | 15m | 2020-01-01 to 2025-12-31 (6.0 yrs) | ❌ REJECTED | 35 | 25.71% | 0.66 | -1.99% | -3.18% | 4.22% | -0.19 | 2.27 |
+| **Session Liquidity Sweep + MSS + FVG Limit (GBPUSD 30m)** | `GBPUSD=X` | 30m | 2020-01-01 to 2025-12-31 (6.0 yrs) | ❌ REJECTED | 15 | 53.33% | 4.06 | 3.84% | 0.52% | 1.46% | 0.48 | 2.41 |
 
 ## Strategy Rules & Details
 ### Session Liquidity Sweep + MSS + FVG Limit (EURUSD 15m) (`EURUSD=X` · 15m)
