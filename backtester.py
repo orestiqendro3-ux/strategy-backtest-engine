@@ -181,15 +181,17 @@ def compute_1h_bias_series(df_ltf: pd.DataFrame) -> pd.Series:
 
 
 class SessionSweepFvgStrategy(Strategy):
-    risk_pct = 0.0025          # 0.25% risk per trade
-    rr_ratio = 2.0             # Net 2.0 Risk-to-Reward target after fees
-    commission_rate = 0.00008  # Matches Backtest(..., commission=0.00008) for net R:R adjustment
+    risk_pct = 0.0025             # 0.25% risk per trade
+    rr_ratio = 2.05               # Net 2.0+ Risk-to-Reward target after fees
+    commission_rate = 0.00008     # Matches Backtest(..., commission=0.00008) for net R:R adjustment
     spread_buffer = 0.00015
-    mss_window_mins = 90       # Time-based MSS window (auto-scales to any timeframe)
-    fvg_post_mss_bars = 2      # Allow up to 2 bars after MSS for displacement FVG to close
-    limit_expiry_mins = 90     # Cancel unfilled FVG limit orders after 90 mins
-    use_fvg_limit = True       # True = limit entry at FVG edge; False = market close entry
-    require_reclaim = False    # False allows 2-candle sweep + reclaim (MSS already confirms reversal)
+    mss_window_mins = 180         # Time-based MSS window (6 bars on 30m, 12 bars on 15m)
+    fvg_post_mss_bars = 2         # Allow up to 2 bars after MSS for displacement FVG to close
+    limit_expiry_mins = 90        # Cancel unfilled FVG limit orders after 90 mins
+    use_fvg_limit = False         # False = immediate market execution on FVG confirmation close
+    require_reclaim = False       # False allows multi-bar sweep + reclaim (MSS confirms reversal)
+    allow_pd_counter_bias = True  # Allow Previous Day High/Low sweeps to reverse against 1H bias
+    no_friday_entries = True      # Block all new trade entries on Fridays
     leverage = 30.0
     news_timestamps = ()
     asset_symbol = "EURUSD"
@@ -207,26 +209,26 @@ class SessionSweepFvgStrategy(Strategy):
 
         self.mss_window_bars = max(2, int(round(self.mss_window_mins / self.bar_mins)))
         self.limit_expiry_bars = max(2, int(round(self.limit_expiry_mins / self.bar_mins)))
-        self.lookback_swing_bars = max(3, int(round(25 / self.bar_mins)))
+        self.lookback_swing_bars = max(3, int(round(30 / self.bar_mins)))
 
-        tf_scale = 1.5 if self.bar_mins >= 15 else 1.0
+        tf_scale = 1.6 if self.bar_mins >= 15 else 1.0
 
         clean_sym = str(self.asset_symbol).replace("=X", "").upper()
         if "GBP" in clean_sym:
             self.active_spread_buffer = 0.00020
             self.min_stop_dist = 0.0008
             self.max_stop_dist = 0.0045 * tf_scale
-            self.max_mss_dist = 0.0022 * tf_scale
+            self.max_mss_dist = 0.0024 * tf_scale
         elif "JPY" in clean_sym:
             self.active_spread_buffer = 0.020
             self.min_stop_dist = 0.08
             self.max_stop_dist = 0.45 * tf_scale
-            self.max_mss_dist = 0.22 * tf_scale
+            self.max_mss_dist = 0.24 * tf_scale
         else:
             self.active_spread_buffer = self.spread_buffer
             self.min_stop_dist = 0.0007
             self.max_stop_dist = 0.0040 * tf_scale
-            self.max_mss_dist = 0.0020 * tf_scale
+            self.max_mss_dist = 0.0022 * tf_scale
 
         self.current_ny_date = None
         self.prev_day_low = np.nan
@@ -358,7 +360,7 @@ class SessionSweepFvgStrategy(Strategy):
             self.london_low = np.nanmin([self.london_low, self.data.Low[-1]])
             self.london_high = np.nanmax([self.london_high, self.data.High[-1]])
 
-        # Force close open positions & pending orders on Friday at 16:00 NY
+        # Force close any remaining Thursday runner on Friday at 16:00 NY
         if ts.weekday() == 4 and t >= time(16, 0):
             self._cancel_all_orders()
             if self.position:
@@ -407,10 +409,12 @@ class SessionSweepFvgStrategy(Strategy):
                     self._cancel_all_orders()
             return
 
-        if active_sess is None or active_sess in self.session_traded:
+        # Enforce No-Friday New Entries rule
+        if self.no_friday_entries and ts.weekday() == 4:
+            self._reset_setups()
             return
 
-        if ts.weekday() == 4 and t >= time(10, 30):
+        if active_sess is None or active_sess in self.session_traded:
             return
 
         low_now = self.data.Low[-1]
@@ -421,45 +425,48 @@ class SessionSweepFvgStrategy(Strategy):
         cur_bar = len(self.data) - 1
 
         # --- BULLISH SETUP ---
-        if htf_bias != -1:
-            swept_low = False
-            if not self.pdl_taken and not np.isnan(self.prev_day_low) and low_now < self.prev_day_low:
-                self.pdl_taken = True
-                if not self.require_reclaim or close_now > self.prev_day_low:
-                    swept_low = True
-            if not self.asia_low_taken and not np.isnan(self.asia_low) and low_now < self.asia_low:
-                self.asia_low_taken = True
-                if not self.require_reclaim or close_now > self.asia_low:
-                    swept_low = True
-            if active_sess == "ny" and not self.london_low_taken and not np.isnan(self.london_low) and low_now < self.london_low:
-                self.london_low_taken = True
-                if not self.require_reclaim or close_now > self.london_low:
-                    swept_low = True
+        swept_pdl = False
+        swept_intraday_low = False
 
-            if swept_low and len(self.data) > lb:
+        if not self.pdl_taken and not np.isnan(self.prev_day_low) and low_now < self.prev_day_low:
+            self.pdl_taken = True
+            if not self.require_reclaim or close_now > self.prev_day_low:
+                swept_pdl = True
+        if not self.asia_low_taken and not np.isnan(self.asia_low) and low_now < self.asia_low:
+            self.asia_low_taken = True
+            if not self.require_reclaim or close_now > self.asia_low:
+                swept_intraday_low = True
+        if active_sess == "ny" and not self.london_low_taken and not np.isnan(self.london_low) and low_now < self.london_low:
+            self.london_low_taken = True
+            if not self.require_reclaim or close_now > self.london_low:
+                swept_intraday_low = True
+
+        bull_bias_ok = (htf_bias != -1) or (self.allow_pd_counter_bias and swept_pdl)
+
+        if bull_bias_ok and (swept_pdl or swept_intraday_low) and len(self.data) > lb:
+            recent_high = float(np.max(self.data.High[-lb:-1]))
+            mss_target = self.last_ltf_swing_high
+            if np.isnan(mss_target) or (mss_target - low_now) > self.max_mss_dist or mss_target <= close_now:
+                mss_target = recent_high
+
+            self.stat_sweeps += 1
+            self.long_setup = {
+                "dir": "long",
+                "session": active_sess,
+                "sweep_bar": cur_bar,
+                "sweep_extreme": low_now,
+                "mss_level": mss_target,
+                "mss_bar": None,
+            }
+        elif self.long_setup and self.long_setup["mss_bar"] is None:
+            if low_now < self.long_setup["sweep_extreme"] and len(self.data) > lb:
+                self.long_setup["sweep_extreme"] = low_now
+                self.long_setup["sweep_bar"] = cur_bar
                 recent_high = float(np.max(self.data.High[-lb:-1]))
                 mss_target = self.last_ltf_swing_high
                 if np.isnan(mss_target) or (mss_target - low_now) > self.max_mss_dist or mss_target <= close_now:
                     mss_target = recent_high
-
-                self.stat_sweeps += 1
-                self.long_setup = {
-                    "dir": "long",
-                    "session": active_sess,
-                    "sweep_bar": cur_bar,
-                    "sweep_extreme": low_now,
-                    "mss_level": mss_target,
-                    "mss_bar": None,
-                }
-            elif self.long_setup and self.long_setup["mss_bar"] is None:
-                if low_now < self.long_setup["sweep_extreme"] and len(self.data) > lb:
-                    self.long_setup["sweep_extreme"] = low_now
-                    self.long_setup["sweep_bar"] = cur_bar
-                    recent_high = float(np.max(self.data.High[-lb:-1]))
-                    mss_target = self.last_ltf_swing_high
-                    if np.isnan(mss_target) or (mss_target - low_now) > self.max_mss_dist or mss_target <= close_now:
-                        mss_target = recent_high
-                    self.long_setup["mss_level"] = mss_target
+                self.long_setup["mss_level"] = mss_target
 
         if self.long_setup:
             if self.long_setup["mss_bar"] is None:
@@ -483,7 +490,7 @@ class SessionSweepFvgStrategy(Strategy):
                     if fvg_top is not None:
                         setup_session = self.long_setup["session"]
                         sweep_extreme = self.long_setup["sweep_extreme"]
-                        self.long_setup = None  # Consume setup once FVG is found
+                        self.long_setup = None
                         self.stat_fvg += 1
                         sl = sweep_extreme - self.active_spread_buffer
 
@@ -514,45 +521,48 @@ class SessionSweepFvgStrategy(Strategy):
                                     return
 
         # --- BEARISH SETUP ---
-        if htf_bias != 1:
-            swept_high = False
-            if not self.pdh_taken and not np.isnan(self.prev_day_high) and high_now > self.prev_day_high:
-                self.pdh_taken = True
-                if not self.require_reclaim or close_now < self.prev_day_high:
-                    swept_high = True
-            if not self.asia_high_taken and not np.isnan(self.asia_high) and high_now > self.asia_high:
-                self.asia_high_taken = True
-                if not self.require_reclaim or close_now < self.asia_high:
-                    swept_high = True
-            if active_sess == "ny" and not self.london_high_taken and not np.isnan(self.london_high) and high_now > self.london_high:
-                self.london_high_taken = True
-                if not self.require_reclaim or close_now < self.london_high:
-                    swept_high = True
+        swept_pdh = False
+        swept_intraday_high = False
 
-            if swept_high and len(self.data) > lb:
+        if not self.pdh_taken and not np.isnan(self.prev_day_high) and high_now > self.prev_day_high:
+            self.pdh_taken = True
+            if not self.require_reclaim or close_now < self.prev_day_high:
+                swept_pdh = True
+        if not self.asia_high_taken and not np.isnan(self.asia_high) and high_now > self.asia_high:
+            self.asia_high_taken = True
+            if not self.require_reclaim or close_now < self.asia_high:
+                swept_intraday_high = True
+        if active_sess == "ny" and not self.london_high_taken and not np.isnan(self.london_high) and high_now > self.london_high:
+            self.london_high_taken = True
+            if not self.require_reclaim or close_now < self.london_high:
+                swept_intraday_high = True
+
+        bear_bias_ok = (htf_bias != 1) or (self.allow_pd_counter_bias and swept_pdh)
+
+        if bear_bias_ok and (swept_pdh or swept_intraday_high) and len(self.data) > lb:
+            recent_low = float(np.min(self.data.Low[-lb:-1]))
+            mss_target = self.last_ltf_swing_low
+            if np.isnan(mss_target) or (high_now - mss_target) > self.max_mss_dist or mss_target >= close_now:
+                mss_target = recent_low
+
+            self.stat_sweeps += 1
+            self.short_setup = {
+                "dir": "short",
+                "session": active_sess,
+                "sweep_bar": cur_bar,
+                "sweep_extreme": high_now,
+                "mss_level": mss_target,
+                "mss_bar": None,
+            }
+        elif self.short_setup and self.short_setup["mss_bar"] is None:
+            if high_now > self.short_setup["sweep_extreme"] and len(self.data) > lb:
+                self.short_setup["sweep_extreme"] = high_now
+                self.short_setup["sweep_bar"] = cur_bar
                 recent_low = float(np.min(self.data.Low[-lb:-1]))
                 mss_target = self.last_ltf_swing_low
                 if np.isnan(mss_target) or (high_now - mss_target) > self.max_mss_dist or mss_target >= close_now:
                     mss_target = recent_low
-
-                self.stat_sweeps += 1
-                self.short_setup = {
-                    "dir": "short",
-                    "session": active_sess,
-                    "sweep_bar": cur_bar,
-                    "sweep_extreme": high_now,
-                    "mss_level": mss_target,
-                    "mss_bar": None,
-                }
-            elif self.short_setup and self.short_setup["mss_bar"] is None:
-                if high_now > self.short_setup["sweep_extreme"] and len(self.data) > lb:
-                    self.short_setup["sweep_extreme"] = high_now
-                    self.short_setup["sweep_bar"] = cur_bar
-                    recent_low = float(np.min(self.data.Low[-lb:-1]))
-                    mss_target = self.last_ltf_swing_low
-                    if np.isnan(mss_target) or (high_now - mss_target) > self.max_mss_dist or mss_target >= close_now:
-                        mss_target = recent_low
-                    self.short_setup["mss_level"] = mss_target
+                self.short_setup["mss_level"] = mss_target
 
         if self.short_setup:
             if self.short_setup["mss_bar"] is None:
@@ -576,7 +586,7 @@ class SessionSweepFvgStrategy(Strategy):
                     if fvg_bottom is not None:
                         setup_session = self.short_setup["session"]
                         sweep_extreme = self.short_setup["sweep_extreme"]
-                        self.short_setup = None  # Consume setup once FVG is found
+                        self.short_setup = None
                         self.stat_fvg += 1
                         sl = sweep_extreme + self.active_spread_buffer
 
