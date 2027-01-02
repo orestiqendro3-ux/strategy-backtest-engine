@@ -10,7 +10,7 @@ import yfinance as yf
 from backtesting import Backtest, Strategy
 
 
-def fetch_ohlcv(symbol: str, timeframe: str = "15m", period: str = "5y") -> pd.DataFrame:
+def fetch_ohlcv(symbol: str, timeframe: str = "30m", period: str = "5y") -> pd.DataFrame:
     clean_symbol = symbol.replace("=X", "").replace("/", "").replace("-", "").upper()
 
     all_candidates = (
@@ -181,17 +181,25 @@ def compute_1h_bias_series(df_ltf: pd.DataFrame) -> pd.Series:
 
 
 class SessionSweepFvgStrategy(Strategy):
-    risk_pct = 0.0025             # 0.25% risk per trade
-    rr_ratio = 2.05               # Net 2.0+ Risk-to-Reward target after fees
-    commission_rate = 0.00008     # Matches Backtest(..., commission=0.00008) for net R:R adjustment
+    # --- Prop Firm Risk & Compliance Parameters ---
+    risk_pct = 0.005              # 0.50% base risk per trade (8-10 net wins = 8-10% phase target)
+    dd_throttle_pct = 0.035       # Cut risk in half (0.25%) once drawdown from peak exceeds 3.5%
+    max_daily_loss_pct = 0.020    # -2.0% daily circuit breaker (protects 4-5% prop daily loss limit)
+    max_total_dd_pct = 0.075      # Hard kill-switch at 7.5% drawdown (protects 8-10% overall limit)
+    intraday_only = True          # Close all positions at 16:00 NY daily (no overnight swap/rollover spikes)
+    close_before_news = True      # Flatten open positions 15 mins before high-impact news
+    no_friday_entries = True      # Block new entries on Fridays
+
+    # --- Strategy Execution Parameters ---
+    rr_ratio = 2.25               # Net R:R target compensated for fees & EOD closes
+    commission_rate = 0.00008     # Matches Backtest(..., commission=0.00008)
     spread_buffer = 0.00015
-    mss_window_mins = 180         # Time-based MSS window (6 bars on 30m, 12 bars on 15m)
+    mss_window_mins = 180         # 6 bars on 30m, 12 bars on 15m
     fvg_post_mss_bars = 2         # Allow up to 2 bars after MSS for displacement FVG to close
-    limit_expiry_mins = 90        # Cancel unfilled FVG limit orders after 90 mins
-    use_fvg_limit = False         # False = immediate market execution on FVG confirmation close
-    require_reclaim = False       # False allows multi-bar sweep + reclaim (MSS confirms reversal)
-    allow_pd_counter_bias = True  # Allow Previous Day High/Low sweeps to reverse against 1H bias
-    no_friday_entries = True      # Block all new trade entries on Fridays
+    limit_expiry_mins = 90
+    use_fvg_limit = False         # Immediate execution on FVG confirmation close
+    require_reclaim = False
+    allow_pd_counter_bias = True
     leverage = 30.0
     news_timestamps = ()
     asset_symbol = "EURUSD"
@@ -205,7 +213,7 @@ class SessionSweepFvgStrategy(Strategy):
             diffs = df.index.to_series().diff().dropna().dt.total_seconds() / 60.0
             self.bar_mins = max(1, int(round(float(diffs.median()))))
         else:
-            self.bar_mins = 15
+            self.bar_mins = 30
 
         self.mss_window_bars = max(2, int(round(self.mss_window_mins / self.bar_mins)))
         self.limit_expiry_bars = max(2, int(round(self.limit_expiry_mins / self.bar_mins)))
@@ -229,6 +237,12 @@ class SessionSweepFvgStrategy(Strategy):
             self.min_stop_dist = 0.0007
             self.max_stop_dist = 0.0040 * tf_scale
             self.max_mss_dist = 0.0022 * tf_scale
+
+        # Prop Firm Equity & Drawdown Trackers
+        self.peak_equity = float(self.equity)
+        self.day_start_equity = float(self.equity)
+        self.daily_halted = False
+        self.account_halted = False
 
         self.current_ny_date = None
         self.prev_day_low = np.nan
@@ -263,6 +277,7 @@ class SessionSweepFvgStrategy(Strategy):
         self.stat_mss = 0
         self.stat_fvg = 0
         self.stat_orders_placed = 0
+        self.stat_daily_halts = 0
 
     def _is_news_blackout(self, ts: pd.Timestamp) -> bool:
         if len(self.news_times) == 0:
@@ -276,10 +291,17 @@ class SessionSweepFvgStrategy(Strategy):
         self.pending_order_bar = None
         self.pending_order_session = None
 
+    def _get_effective_risk_pct(self) -> float:
+        current_dd = (self.peak_equity - self.equity) / self.peak_equity if self.peak_equity > 0 else 0.0
+        if current_dd >= self.dd_throttle_pct:
+            return self.risk_pct * 0.5  # Step down from 0.50% to 0.25% during drawdown recovery
+        return self.risk_pct
+
     def _calculate_position_units(self, entry_price: float, stop_dist: float) -> int:
         if stop_dist <= 0 or entry_price <= 0:
             return 0
-        risk_dollars = self.equity * self.risk_pct
+        eff_risk = self._get_effective_risk_pct()
+        risk_dollars = self.equity * eff_risk
         risk_units = risk_dollars / stop_dist
         max_notional = self.equity * self.leverage * 0.70
         max_units = max_notional / entry_price
@@ -316,12 +338,33 @@ class SessionSweepFvgStrategy(Strategy):
         t = ts.time()
         ny_date = ts.date()
 
+        # Update High-Water Mark & Check Prop Firm Max Drawdown Kill-Switch
+        if self.equity > self.peak_equity:
+            self.peak_equity = float(self.equity)
+
+        total_dd = (self.peak_equity - self.equity) / self.peak_equity if self.peak_equity > 0 else 0.0
+        if total_dd >= self.max_total_dd_pct:
+            self.account_halted = True
+            self._cancel_all_orders()
+            if self.position:
+                self.position.close()
+            self._reset_setups()
+            return
+
+        if self.account_halted:
+            return
+
+        # New NY Day Rollover
         if self.current_ny_date != ny_date:
             if self.current_ny_date is not None:
                 self.prev_day_low = self.running_day_low
                 self.prev_day_high = self.running_day_high
             self.current_ny_date = ny_date
             self.stat_days += 1
+
+            self.day_start_equity = float(self.equity)
+            self.daily_halted = False
+
             self.running_day_low = self.data.Low[-1]
             self.running_day_high = self.data.High[-1]
 
@@ -340,6 +383,20 @@ class SessionSweepFvgStrategy(Strategy):
         else:
             self.running_day_low = min(self.running_day_low, self.data.Low[-1])
             self.running_day_high = max(self.running_day_high, self.data.High[-1])
+
+        # Check Prop Firm Daily Loss Circuit Breaker (-2.0% intraday loss limit)
+        daily_loss = (self.day_start_equity - self.equity) / self.day_start_equity if self.day_start_equity > 0 else 0.0
+        if not self.daily_halted and daily_loss >= self.max_daily_loss_pct:
+            self.daily_halted = True
+            self.stat_daily_halts += 1
+            self._cancel_all_orders()
+            if self.position:
+                self.position.close()
+            self._reset_setups()
+            return
+
+        if self.daily_halted:
+            return
 
         self._update_ltf_swings()
 
@@ -360,7 +417,15 @@ class SessionSweepFvgStrategy(Strategy):
             self.london_low = np.nanmin([self.london_low, self.data.Low[-1]])
             self.london_high = np.nanmax([self.london_high, self.data.High[-1]])
 
-        # Force close any remaining Thursday runner on Friday at 16:00 NY
+        # Intraday EOD Flatten at 16:00 NY (avoids 17:00 NY rollover spread spikes & swap fees)
+        if self.intraday_only and t >= time(16, 0):
+            self._cancel_all_orders()
+            if self.position:
+                self.position.close()
+            self._reset_setups()
+            return
+
+        # Weekend Flatten on Friday at 16:00 NY (if intraday_only is False)
         if ts.weekday() == 4 and t >= time(16, 0):
             self._cancel_all_orders()
             if self.position:
@@ -368,15 +433,17 @@ class SessionSweepFvgStrategy(Strategy):
             self._reset_setups()
             return
 
+        # High-Impact News Compliance (cancel orders & optionally flatten open positions)
         if self._is_news_blackout(ts):
             if self.orders:
                 self._cancel_all_orders()
+            if self.close_before_news and self.position:
+                self.position.close()
             self._reset_setups()
             return
 
         active_sess = self._get_active_session(t)
 
-        # Clear unconfirmed setups once outside the active killzone
         if active_sess is None:
             self._reset_setups()
 
@@ -625,8 +692,9 @@ def run_strategy_backtest(
     commission: float = 0.00008,  # ~0.8 pips round-trip spread + broker commission
     margin: float = 1 / 30,
     min_trades: int = 100,
-    min_rr: float = 1.90,
-    min_pf: float = 1.05,
+    min_rr: float = 1.85,
+    min_pf: float = 1.10,
+    max_dd: float = 8.0,          # Strict Prop-Firm Max Drawdown gate (<= 8.0%)
 ) -> dict:
     if hasattr(strategy_cls, "asset_symbol"):
         strategy_cls.asset_symbol = strategy_meta.get("asset", "EURUSD")
@@ -659,8 +727,9 @@ def run_strategy_backtest(
             f"Sweeps: {strat_inst.stat_sweeps} | "
             f"MSS: {strat_inst.stat_mss} | "
             f"FVG: {strat_inst.stat_fvg} | "
-            f"Orders Placed: {strat_inst.stat_orders_placed} | "
-            f"Filled Trades: {int(stats_full['# Trades'])}",
+            f"Orders: {strat_inst.stat_orders_placed} | "
+            f"Filled: {int(stats_full['# Trades'])} | "
+            f"Daily Halts: {getattr(strat_inst, 'stat_daily_halts', 0)}",
             flush=True,
         )
 
@@ -691,6 +760,7 @@ def run_strategy_backtest(
         and (oos_return > 0)
         and (avg_rr >= min_rr)
         and (profit_factor >= min_pf)
+        and (max_drawdown <= max_dd)
     )
     status = "validated" if is_valid else "rejected"
 
