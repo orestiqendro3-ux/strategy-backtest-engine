@@ -186,9 +186,10 @@ class SessionSweepFvgStrategy(Strategy):
     commission_rate = 0.00008  # Matches Backtest(..., commission=0.00008) for net R:R adjustment
     spread_buffer = 0.00015
     mss_window_mins = 90       # Time-based MSS window (auto-scales to any timeframe)
-    limit_expiry_mins = 60     # Cancel unfilled FVG limit orders after 60 mins
+    fvg_post_mss_bars = 2      # Allow up to 2 bars after MSS for displacement FVG to close
+    limit_expiry_mins = 90     # Cancel unfilled FVG limit orders after 90 mins
     use_fvg_limit = True       # True = limit entry at FVG edge; False = market close entry
-    require_reclaim = True     # Require sweep candle to close back inside swept level
+    require_reclaim = False    # False allows 2-candle sweep + reclaim (MSS already confirms reversal)
     leverage = 30.0
     news_timestamps = ()
     asset_symbol = "EURUSD"
@@ -205,7 +206,7 @@ class SessionSweepFvgStrategy(Strategy):
             self.bar_mins = 15
 
         self.mss_window_bars = max(2, int(round(self.mss_window_mins / self.bar_mins)))
-        self.limit_expiry_bars = max(1, int(round(self.limit_expiry_mins / self.bar_mins)))
+        self.limit_expiry_bars = max(2, int(round(self.limit_expiry_mins / self.bar_mins)))
         self.lookback_swing_bars = max(3, int(round(25 / self.bar_mins)))
 
         tf_scale = 1.5 if self.bar_mins >= 15 else 1.0
@@ -283,7 +284,6 @@ class SessionSweepFvgStrategy(Strategy):
         return int(min(risk_units, max_units))
 
     def _compute_net_tp_distance(self, entry_price: float, stop_dist: float) -> float:
-        # Compensate for entry + exit commission so realized net win >= rr_ratio * net loss
         round_trip_fee = 2.0 * self.commission_rate * entry_price
         net_loss_equiv = stop_dist + round_trip_fee
         return (self.rr_ratio * net_loss_equiv) + round_trip_fee
@@ -303,7 +303,6 @@ class SessionSweepFvgStrategy(Strategy):
         self.short_setup = None
 
     def _get_active_session(self, t: time):
-        # London Killzone (02:00-05:00 NY) & NY Killzone (08:00-11:30 NY)
         if time(2, 0) <= t < time(5, 0):
             return "london"
         if time(8, 0) <= t < time(11, 30):
@@ -387,7 +386,6 @@ class SessionSweepFvgStrategy(Strategy):
                 self.session_traded.add(active_sess)
             self.pending_order_bar = None
 
-            # Lock net 2.0 R:R based on actual fill price + round-trip commission buffer
             if self.trades:
                 trade = self.trades[-1]
                 if not getattr(trade, "_rr_adjusted", False) and trade.sl is not None:
@@ -402,7 +400,6 @@ class SessionSweepFvgStrategy(Strategy):
                     trade._rr_adjusted = True
             return
 
-        # Manage pending FVG limit order expiration
         if self.orders:
             if self.pending_order_bar is not None:
                 bars_waiting = (len(self.data) - 1) - self.pending_order_bar
@@ -413,7 +410,6 @@ class SessionSweepFvgStrategy(Strategy):
         if active_sess is None or active_sess in self.session_traded:
             return
 
-        # Skip late Friday entries so trades don't get cut short at 16:00 NY
         if ts.weekday() == 4 and t >= time(10, 30):
             return
 
@@ -422,6 +418,7 @@ class SessionSweepFvgStrategy(Strategy):
         close_now = self.data.Close[-1]
         htf_bias = self.bias_1h[-1]
         lb = self.lookback_swing_bars
+        cur_bar = len(self.data) - 1
 
         # --- BULLISH SETUP ---
         if htf_bias != -1:
@@ -449,14 +446,15 @@ class SessionSweepFvgStrategy(Strategy):
                 self.long_setup = {
                     "dir": "long",
                     "session": active_sess,
-                    "sweep_bar": len(self.data) - 1,
+                    "sweep_bar": cur_bar,
                     "sweep_extreme": low_now,
                     "mss_level": mss_target,
+                    "mss_bar": None,
                 }
-            elif self.long_setup:
+            elif self.long_setup and self.long_setup["mss_bar"] is None:
                 if low_now < self.long_setup["sweep_extreme"] and len(self.data) > lb:
                     self.long_setup["sweep_extreme"] = low_now
-                    self.long_setup["sweep_bar"] = len(self.data) - 1
+                    self.long_setup["sweep_bar"] = cur_bar
                     recent_high = float(np.max(self.data.High[-lb:-1]))
                     mss_target = self.last_ltf_swing_high
                     if np.isnan(mss_target) or (mss_target - low_now) > self.max_mss_dist or mss_target <= close_now:
@@ -464,54 +462,56 @@ class SessionSweepFvgStrategy(Strategy):
                     self.long_setup["mss_level"] = mss_target
 
         if self.long_setup:
-            bars_since_sweep = (len(self.data) - 1) - self.long_setup["sweep_bar"]
-            if bars_since_sweep > self.mss_window_bars:
-                self.long_setup = None
-            elif close_now > self.long_setup["mss_level"]:
-                self.stat_mss += 1
-                start_bar = max(0, self.long_setup["sweep_bar"] - 1)
-                end_bar = len(self.data) - 1
-                fvg_top = None
+            if self.long_setup["mss_bar"] is None:
+                if (cur_bar - self.long_setup["sweep_bar"]) > self.mss_window_bars:
+                    self.long_setup = None
+                elif close_now > self.long_setup["mss_level"]:
+                    self.long_setup["mss_bar"] = cur_bar
+                    self.stat_mss += 1
 
-                # Single-pass scan for bullish FVG on MSS confirmation
-                for b in range(end_bar - 2, start_bar - 1, -1):
-                    if self.data.High[b] < self.data.Low[b + 2]:
-                        fvg_top = float(self.data.Low[b + 2])
-                        break
+            if self.long_setup and self.long_setup["mss_bar"] is not None:
+                if (cur_bar - self.long_setup["mss_bar"]) > self.fvg_post_mss_bars:
+                    self.long_setup = None
+                else:
+                    start_bar = max(0, self.long_setup["sweep_bar"] - 1)
+                    fvg_top = None
+                    for b in range(cur_bar - 2, start_bar - 1, -1):
+                        if self.data.High[b] < self.data.Low[b + 2]:
+                            fvg_top = float(self.data.Low[b + 2])
+                            break
 
-                setup_session = self.long_setup["session"]
-                sweep_extreme = self.long_setup["sweep_extreme"]
-                self.long_setup = None  # Consume setup immediately so it cannot re-scan
+                    if fvg_top is not None:
+                        setup_session = self.long_setup["session"]
+                        sweep_extreme = self.long_setup["sweep_extreme"]
+                        self.long_setup = None  # Consume setup once FVG is found
+                        self.stat_fvg += 1
+                        sl = sweep_extreme - self.active_spread_buffer
 
-                if fvg_top is not None:
-                    self.stat_fvg += 1
-                    sl = sweep_extreme - self.active_spread_buffer
-
-                    if self.use_fvg_limit and fvg_top < close_now:
-                        entry = fvg_top
-                        stop_dist = entry - sl
-                        if self.min_stop_dist <= stop_dist <= self.max_stop_dist:
-                            tp = entry + self._compute_net_tp_distance(entry, stop_dist)
-                            units = self._calculate_position_units(entry, stop_dist)
-                            if units >= 1:
-                                self.pending_order_bar = len(self.data) - 1
-                                self.pending_order_session = setup_session
-                                self.short_setup = None
-                                self.stat_orders_placed += 1
-                                self.buy(size=units, limit=entry, sl=sl, tp=tp)
-                                return
-                    else:
-                        entry = close_now
-                        stop_dist = entry - sl
-                        if self.min_stop_dist <= stop_dist <= self.max_stop_dist:
-                            tp = entry + self._compute_net_tp_distance(entry, stop_dist)
-                            units = self._calculate_position_units(entry, stop_dist)
-                            if units >= 1:
-                                self.session_traded.add(setup_session)
-                                self.short_setup = None
-                                self.stat_orders_placed += 1
-                                self.buy(size=units, sl=sl, tp=tp)
-                                return
+                        if self.use_fvg_limit and fvg_top < close_now:
+                            entry = fvg_top
+                            stop_dist = entry - sl
+                            if self.min_stop_dist <= stop_dist <= self.max_stop_dist:
+                                tp = entry + self._compute_net_tp_distance(entry, stop_dist)
+                                units = self._calculate_position_units(entry, stop_dist)
+                                if units >= 1:
+                                    self.pending_order_bar = cur_bar
+                                    self.pending_order_session = setup_session
+                                    self.short_setup = None
+                                    self.stat_orders_placed += 1
+                                    self.buy(size=units, limit=entry, sl=sl, tp=tp)
+                                    return
+                        else:
+                            entry = close_now
+                            stop_dist = entry - sl
+                            if self.min_stop_dist <= stop_dist <= self.max_stop_dist:
+                                tp = entry + self._compute_net_tp_distance(entry, stop_dist)
+                                units = self._calculate_position_units(entry, stop_dist)
+                                if units >= 1:
+                                    self.session_traded.add(setup_session)
+                                    self.short_setup = None
+                                    self.stat_orders_placed += 1
+                                    self.buy(size=units, sl=sl, tp=tp)
+                                    return
 
         # --- BEARISH SETUP ---
         if htf_bias != 1:
@@ -539,14 +539,15 @@ class SessionSweepFvgStrategy(Strategy):
                 self.short_setup = {
                     "dir": "short",
                     "session": active_sess,
-                    "sweep_bar": len(self.data) - 1,
+                    "sweep_bar": cur_bar,
                     "sweep_extreme": high_now,
                     "mss_level": mss_target,
+                    "mss_bar": None,
                 }
-            elif self.short_setup:
+            elif self.short_setup and self.short_setup["mss_bar"] is None:
                 if high_now > self.short_setup["sweep_extreme"] and len(self.data) > lb:
                     self.short_setup["sweep_extreme"] = high_now
-                    self.short_setup["sweep_bar"] = len(self.data) - 1
+                    self.short_setup["sweep_bar"] = cur_bar
                     recent_low = float(np.min(self.data.Low[-lb:-1]))
                     mss_target = self.last_ltf_swing_low
                     if np.isnan(mss_target) or (high_now - mss_target) > self.max_mss_dist or mss_target >= close_now:
@@ -554,54 +555,56 @@ class SessionSweepFvgStrategy(Strategy):
                     self.short_setup["mss_level"] = mss_target
 
         if self.short_setup:
-            bars_since_sweep = (len(self.data) - 1) - self.short_setup["sweep_bar"]
-            if bars_since_sweep > self.mss_window_bars:
-                self.short_setup = None
-            elif close_now < self.short_setup["mss_level"]:
-                self.stat_mss += 1
-                start_bar = max(0, self.short_setup["sweep_bar"] - 1)
-                end_bar = len(self.data) - 1
-                fvg_bottom = None
+            if self.short_setup["mss_bar"] is None:
+                if (cur_bar - self.short_setup["sweep_bar"]) > self.mss_window_bars:
+                    self.short_setup = None
+                elif close_now < self.short_setup["mss_level"]:
+                    self.short_setup["mss_bar"] = cur_bar
+                    self.stat_mss += 1
 
-                # Single-pass scan for bearish FVG on MSS confirmation
-                for b in range(end_bar - 2, start_bar - 1, -1):
-                    if self.data.Low[b] > self.data.High[b + 2]:
-                        fvg_bottom = float(self.data.High[b + 2])
-                        break
+            if self.short_setup and self.short_setup["mss_bar"] is not None:
+                if (cur_bar - self.short_setup["mss_bar"]) > self.fvg_post_mss_bars:
+                    self.short_setup = None
+                else:
+                    start_bar = max(0, self.short_setup["sweep_bar"] - 1)
+                    fvg_bottom = None
+                    for b in range(cur_bar - 2, start_bar - 1, -1):
+                        if self.data.Low[b] > self.data.High[b + 2]:
+                            fvg_bottom = float(self.data.High[b + 2])
+                            break
 
-                setup_session = self.short_setup["session"]
-                sweep_extreme = self.short_setup["sweep_extreme"]
-                self.short_setup = None  # Consume setup immediately so it cannot re-scan
+                    if fvg_bottom is not None:
+                        setup_session = self.short_setup["session"]
+                        sweep_extreme = self.short_setup["sweep_extreme"]
+                        self.short_setup = None  # Consume setup once FVG is found
+                        self.stat_fvg += 1
+                        sl = sweep_extreme + self.active_spread_buffer
 
-                if fvg_bottom is not None:
-                    self.stat_fvg += 1
-                    sl = sweep_extreme + self.active_spread_buffer
-
-                    if self.use_fvg_limit and fvg_bottom > close_now:
-                        entry = fvg_bottom
-                        stop_dist = sl - entry
-                        if self.min_stop_dist <= stop_dist <= self.max_stop_dist:
-                            tp = entry - self._compute_net_tp_distance(entry, stop_dist)
-                            units = self._calculate_position_units(entry, stop_dist)
-                            if units >= 1:
-                                self.pending_order_bar = len(self.data) - 1
-                                self.pending_order_session = setup_session
-                                self.long_setup = None
-                                self.stat_orders_placed += 1
-                                self.sell(size=units, limit=entry, sl=sl, tp=tp)
-                                return
-                    else:
-                        entry = close_now
-                        stop_dist = sl - entry
-                        if self.min_stop_dist <= stop_dist <= self.max_stop_dist:
-                            tp = entry - self._compute_net_tp_distance(entry, stop_dist)
-                            units = self._calculate_position_units(entry, stop_dist)
-                            if units >= 1:
-                                self.session_traded.add(setup_session)
-                                self.long_setup = None
-                                self.stat_orders_placed += 1
-                                self.sell(size=units, sl=sl, tp=tp)
-                                return
+                        if self.use_fvg_limit and fvg_bottom > close_now:
+                            entry = fvg_bottom
+                            stop_dist = sl - entry
+                            if self.min_stop_dist <= stop_dist <= self.max_stop_dist:
+                                tp = entry - self._compute_net_tp_distance(entry, stop_dist)
+                                units = self._calculate_position_units(entry, stop_dist)
+                                if units >= 1:
+                                    self.pending_order_bar = cur_bar
+                                    self.pending_order_session = setup_session
+                                    self.long_setup = None
+                                    self.stat_orders_placed += 1
+                                    self.sell(size=units, limit=entry, sl=sl, tp=tp)
+                                    return
+                        else:
+                            entry = close_now
+                            stop_dist = sl - entry
+                            if self.min_stop_dist <= stop_dist <= self.max_stop_dist:
+                                tp = entry - self._compute_net_tp_distance(entry, stop_dist)
+                                units = self._calculate_position_units(entry, stop_dist)
+                                if units >= 1:
+                                    self.session_traded.add(setup_session)
+                                    self.long_setup = None
+                                    self.stat_orders_placed += 1
+                                    self.sell(size=units, sl=sl, tp=tp)
+                                    return
 
 
 def run_strategy_backtest(
